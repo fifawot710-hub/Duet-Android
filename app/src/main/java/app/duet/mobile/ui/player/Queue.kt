@@ -78,7 +78,9 @@ internal fun QueuePanel(
     player: MediaController?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onStartTrackWave: (Track) -> Unit = {}
+    onStartTrackWave: (Track) -> Unit = {},
+    onAddToPlaylist: (Track) -> Unit = {},
+    onDownloadTrack: (Track) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -434,6 +436,22 @@ internal fun QueuePanel(
                                                     onStartTrackWave(rowTrack)
                                                 }
                                             )
+                                            DropdownMenuItem(
+                                                text = { Text("Добавить в плейлист…") },
+                                                onClick = {
+                                                    rowMenuOpen = false
+                                                    onAddToPlaylist(rowTrack)
+                                                }
+                                            )
+                                            if (rowTrack.source.isOnlineService) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Скачать оффлайн") },
+                                                    onClick = {
+                                                        rowMenuOpen = false
+                                                        onDownloadTrack(rowTrack)
+                                                    }
+                                                )
+                                            }
                                         }
                                         if (i != state.index && i != state.index + 1) {
                                             DropdownMenuItem(

@@ -53,6 +53,10 @@ internal data class BugReportSnapshot(
     val coverCacheBytes: Long,
     val coverLimitMb: Int,
     val vkDislikedCount: Int,
+    val offlineMode: Boolean = false,
+    val downloadedCount: Int = 0,
+    val localTrackCount: Int = 0,
+    val duetPlaylistCount: Int = 0,
     val audio: AudioDiagnostics,
     val events: List<DiagnosticEvent>
 )
@@ -84,7 +88,7 @@ internal fun buildBugReportText(snapshot: BugReportSnapshot): String = buildStri
     appendLine("=== Дуэт Android · Диагностический отчёт ===")
     appendLine("Версия: ${snapshot.appVersion} (code=${snapshot.versionCode}, ${snapshot.buildType})")
     appendLine("Устройство: ${snapshot.deviceLabel} · Android ${snapshot.androidVersion}")
-    appendLine("Сервисы: Яндекс=${if (snapshot.yandexConnected) "да" else "нет"}, VK=${if (snapshot.vkConnected) "да" else "нет"}")
+    appendLine("Сервисы: Яндекс=${if (snapshot.yandexConnected) "да" else "нет"}, VK=${if (snapshot.vkConnected) "да" else "нет"} · Оффлайн=${if (snapshot.offlineMode) "вкл" else "выкл"}")
     appendLine()
     appendLine("[Звук]")
     val sourceLabel = when {
@@ -105,6 +109,7 @@ internal fun buildBugReportText(snapshot: BugReportSnapshot): String = buildStri
     appendLine("Избранное (Room): ${snapshot.libraryTrackCount} · Очередь: ${snapshot.queueTrackCount}")
     appendLine("Кэш r128: ${snapshot.r128CacheCount} · Расцензуривание: ${if (snapshot.uncensorEnabled) "вкл" else "выкл"} (${snapshot.uncensorCount})")
     appendLine("Кэш обложек: ${formatBytes(snapshot.coverCacheBytes)} / ${snapshot.coverLimitMb} МБ · Скрыто VK: ${snapshot.vkDislikedCount}")
+    appendLine("Оффлайн: скачано ${snapshot.downloadedCount} · локальных файлов ${snapshot.localTrackCount} · своих плейлистов ${snapshot.duetPlaylistCount}")
     appendLine()
     appendLine("[Последние события (${snapshot.events.size})]")
     if (snapshot.events.isEmpty()) {

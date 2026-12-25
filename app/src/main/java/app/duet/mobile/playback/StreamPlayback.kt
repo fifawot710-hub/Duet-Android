@@ -12,14 +12,20 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LOCAL_ART_PREFIX
+import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.queue.AudioFormat
 import app.duet.mobile.queue.QueueSource
 import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.itemService
+import app.duet.mobile.queue.localId
 import app.duet.mobile.queue.previewId
 import app.duet.mobile.queue.vkId
 import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.settings.effectiveOfflineMode
 import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.Sources
 import app.duet.mobile.sources.yandex.YandexMusic
@@ -40,7 +46,9 @@ fun QueueSource.asMediaItem(): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .apply {
                 if (durationMs > 0L) setDurationMs(durationMs)
-                coverUrl?.takeIf { it.startsWith("https://") }?.let { setArtworkUri(it.toUri()) }
+                coverUrl?.takeIf {
+                    it.startsWith("https://") || it.startsWith("file://") || it.startsWith(LOCAL_ART_PREFIX)
+                }?.let { setArtworkUri(it.toUri()) }
             }
             .build()
     )
@@ -70,7 +78,11 @@ internal fun audioSourcesWithCatalog(
         .setAllowCrossProtocolRedirects(false)
     val sources = DefaultDataSource.Factory(context, http)
     val catalog = StreamCatalog { key ->
-        previewId(key)?.let { YandexMusic.url(it, preview = true) }
+        localId(key)?.let { id ->
+            LocalAudioManager.resolveLocalUriBlocking(id)
+                ?: throw IOException("Локальный файл не найден")
+        }
+            ?: previewId(key)?.let { YandexMusic.url(it, preview = true) }
             ?: fullId(key)?.let { id -> resolveWithOptionalRescue(key, Source.YANDEX, id, metadataLookup) }
             ?: vkId(key)?.let { id -> resolveWithOptionalRescue(key, Source.VK, id, metadataLookup) }
             ?: NetworkDemo.url(key)
@@ -89,12 +101,25 @@ private fun resolveWithOptionalRescue(
     nativeId: String,
     metadataLookup: (String) -> StreamTrackMeta?
 ): String {
+    val settings = AppSettingsStore.state.value
+    val offlineActive = effectiveOfflineMode(
+        manualOffline = settings.offlineMode,
+        autoOfflineOnNoNetwork = settings.autoOfflineOnNoNetwork,
+        isOnline = NetworkMonitor.status.value.isOnline
+    )
+    if (settings.preferDownloadedAudio || offlineActive) {
+        DownloadManager.resolveOfflineUriBlocking(mediaKey)?.let { return it }
+    }
+    if (offlineActive) {
+        throw IOException("Трек не скачан для оффлайн-режима")
+    }
     return try {
         Sources.resolveStream(service, nativeId)
     } catch (e: SessionExpiredError) {
         throw e
     } catch (primaryError: IOException) {
-        if (!AppSettingsStore.state.value.autoRescueUnavailable) throw primaryError
+        DownloadManager.resolveOfflineUriBlocking(mediaKey)?.let { return it }
+        if (!settings.autoRescueUnavailable) throw primaryError
         val meta = metadataLookup(mediaKey) ?: throw primaryError
         Sources.resolveRescueStreamBlocking(
             mediaKey = mediaKey,

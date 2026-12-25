@@ -1,7 +1,13 @@
 package app.duet.mobile.lyrics
 
+import android.content.Context
+import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LocalAudioManager
+import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.settings.effectiveOfflineMode
 import app.duet.mobile.sources.Sources
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
@@ -19,7 +25,10 @@ internal class LyricsRepository(
     private val findYandexTwinId: suspend (track: Track) -> String?,
     private val fetchLrclib: suspend (artist: String, title: String, durationMs: Long) -> TrackLyrics?,
     private val isYandexConnected: () -> Boolean,
-    private val isVkConnected: () -> Boolean
+    private val isVkConnected: () -> Boolean,
+    private val readOfflineLyrics: (trackKey: String) -> TrackLyrics? = { null },
+    private val readLocalSidecarLrc: suspend (trackId: String) -> TrackLyrics? = { null },
+    private val isOfflineMode: () -> Boolean = { false }
 ) {
     private val cache: MutableMap<String, TrackLyrics?> = Collections.synchronizedMap(
         object : LinkedHashMap<String, TrackLyrics?>(64, 0.75f, true) {
@@ -42,10 +51,20 @@ internal class LyricsRepository(
     }
 
     private suspend fun resolve(track: Track): TrackLyrics? {
+        // Offline-saved lyrics take priority so airplane mode always has lyrics immediately.
+        readOfflineLyrics(track.key)?.let { return it }
+
         var plainFallback: TrackLyrics? = null
 
         when (track.source) {
+            Source.LOCAL -> {
+                safeCall { readLocalSidecarLrc(track.id) }?.let { return it }
+                if (isOfflineMode()) return null
+                return safeCall { fetchLrclib(track.artist, track.title, track.duration) }
+            }
+
             Source.YANDEX -> {
+                if (isOfflineMode()) return null
                 if (isYandexConnected()) {
                     val ya = safeCall { fetchYandexLyrics(track.id) }
                     if (ya != null) {
@@ -62,6 +81,7 @@ internal class LyricsRepository(
             }
 
             Source.VK -> {
+                if (isOfflineMode()) return null
                 // First try Yandex twin for synced LRC (same trick as Windows Duet).
                 if (isYandexConnected()) {
                     val twinId = safeCall { findYandexTwinId(track) }
@@ -96,6 +116,12 @@ internal class LyricsRepository(
     }
 
     companion object {
+        @Volatile private var appContext: Context? = null
+
+        fun init(context: Context) {
+            appContext = context.applicationContext
+        }
+
         val default: LyricsRepository by lazy {
             LyricsRepository(
                 fetchYandexLyrics = { id -> Sources.yandex.lyrics(id) },
@@ -105,7 +131,24 @@ internal class LyricsRepository(
                     withContext(Dispatchers.IO) { LrclibClient.fetch(artist, title, dur) }
                 },
                 isYandexConnected = { Sources.yandex.isConnected() },
-                isVkConnected = { Sources.vk.isConnected() }
+                isVkConnected = { Sources.vk.isConnected() },
+                readOfflineLyrics = { trackKey -> DownloadManager.readOfflineLyrics(trackKey) },
+                readLocalSidecarLrc = { trackId ->
+                    val ctx = appContext
+                    if (ctx == null) null else withContext(Dispatchers.IO) {
+                        val raw = LocalAudioManager.readSidecarLrc(ctx, trackId) ?: return@withContext null
+                        val lines = parseLrc(raw)
+                        if (lines.isNotEmpty()) {
+                            TrackLyrics(text = raw, lines = lines, source = LyricsSource.LOCAL)
+                        } else if (raw.isNotBlank()) {
+                            TrackLyrics(text = raw.trim(), lines = emptyList(), source = LyricsSource.LOCAL)
+                        } else null
+                    }
+                },
+                isOfflineMode = {
+                    val s = AppSettingsStore.state.value
+                    effectiveOfflineMode(s.offlineMode, s.autoOfflineOnNoNetwork, NetworkMonitor.status.value.isOnline)
+                }
             )
         }
     }

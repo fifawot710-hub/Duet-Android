@@ -16,7 +16,7 @@ class LibraryDatabaseTest {
         val name = "test-library-${UUID.randomUUID()}.db"
         fun phase(run: LibraryScenarios.() -> Unit) {
             val db = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
             try { LibraryScenarios(db.library()).run() } finally { db.close() }
         }
@@ -53,9 +53,9 @@ class LibraryDatabaseTest {
                 legacy.close()
             }
 
-            // Open with Room v5 + MIGRATION_1_2..4_5 and verify v1 library survived and history works.
+            // Open with Room v6 + MIGRATION_1_2..5_6 and verify v1 library survived and all v6 tables work.
             val db1 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
             try {
                 assertEquals(
@@ -89,15 +89,50 @@ class LibraryDatabaseTest {
                         playedAtMs = 3000L
                     )
                 )
+                db1.downloads().upsert(
+                    DownloadedTrackRow(
+                        trackKey = "VK:-10_1",
+                        mediaKey = "vk/-10_1",
+                        service = Source.VK.name,
+                        trackId = "-10_1",
+                        title = "Доступен",
+                        artist = "Артист",
+                        durationMs = 180_000L,
+                        fileUri = "content://media/external/audio/media/99",
+                        relativePath = "Music/Duet/VK/test.mp3",
+                        sizeBytes = 4_000_000L,
+                        status = "DONE",
+                        addedAtMs = 4000L,
+                        completedAtMs = 5000L
+                    )
+                )
+                db1.localAudio().upsertFolder(LocalFolderRow("tree://rare", "Редкое", "ALWAYS_IN_LIBRARY", 1000L, 2000L, 1))
+                db1.localAudio().replaceFolderTracks(
+                    "tree://rare",
+                    listOf(LocalTrackRow("loc1", "tree://rare", "uri://loc1", "song.mp3", "Редкий", "Артист", durationMs = 150_000L)),
+                    2000L
+                )
+                db1.duetPlaylists().upsertPlaylist(DuetPlaylistRow("pl1", "В самолёт", 1000L, 1000L))
+                db1.duetPlaylists().addTracks(
+                    "pl1",
+                    listOf(DuetPlaylistTrackRow("pl1", "LOCAL:loc1", 0, Source.LOCAL.name, "loc1", "Редкий", "Артист", 150_000L)),
+                    2000L
+                )
             } finally {
                 db1.close()
             }
 
-            // Reopen after simulated restart and verify full 3000-item snapshot, position 1:43, covers, repeat, and shuffle.
+            // Reopen after simulated restart and verify full 3000-item snapshot, position 1:43, covers, repeat, shuffle, and v6 tables.
             val db2 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
             try {
+                assertEquals(1, db2.downloads().getAll().size)
+                assertEquals("DONE", db2.downloads().findDoneByMediaKey("vk/-10_1")?.status)
+                assertEquals(1, db2.localAudio().getFolders().size)
+                assertEquals("Редкий", db2.localAudio().findById("loc1")?.title)
+                assertEquals(1, db2.duetPlaylists().getPlaylists().size)
+                assertEquals(1, db2.duetPlaylists().getTracks("pl1").size)
                 val vkSaved = db2.library().read(ownerV)!!
                 assertEquals(listOf(true, false), vkSaved.map { it.available })
                 assertEquals("https://img.example.invalid/1.jpg", vkSaved[0].coverUrl)

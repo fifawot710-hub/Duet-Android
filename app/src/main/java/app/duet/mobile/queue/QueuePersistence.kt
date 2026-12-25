@@ -52,23 +52,33 @@ internal data class FilteredSnapshot(
  */
 internal fun filterSnapshotForOwners(
     snapshot: QueueSnapshot,
-    verifiedOwners: Map<Source, LibraryOwner>
+    verifiedOwners: Map<Source, LibraryOwner>,
+    isOfflineAvailable: (String) -> Boolean = { false }
 ): FilteredSnapshot {
     val allowed = mutableSetOf<Source>()
     val mismatched = mutableSetOf<Source>()
     val waiting = mutableSetOf<Source>()
 
-    for (service in Source.entries) {
+    for (service in Source.ONLINE_SERVICES) {
         val hasItems = snapshot.items.any { it.service == service }
         if (!hasItems) continue
         val savedOwner = snapshot.ownerFor(service)
         val liveOwner = verifiedOwners[service]
         when {
-            savedOwner == null -> mismatched += service
+            savedOwner == null -> {
+                // Offline-only downloaded items may have been persisted without a verified online owner.
+                val hasUnbackedOnline = snapshot.items.any { it.service == service && !isOfflineAvailable(it.key) }
+                if (hasUnbackedOnline) mismatched += service
+            }
             liveOwner == null -> waiting += service
             liveOwner.key == savedOwner -> allowed += service
             else -> mismatched += service
         }
+    }
+
+    fun canKeep(item: PersistedQueueItem): Boolean = when (item.service) {
+        Source.LOCAL -> true
+        else -> item.service in allowed || (item.service !in mismatched && isOfflineAvailable(item.key))
     }
 
     val remaining = ArrayList<PersistedQueueItem>(snapshot.items.size)
@@ -76,7 +86,7 @@ internal fun filterSnapshotForOwners(
     var lostCurrent = false
     for (i in snapshot.items.indices) {
         val item = snapshot.items[i]
-        if (item.service in allowed) {
+        if (canKeep(item)) {
             if (i < snapshot.currentIndex) newIndex++
             remaining.add(item)
         } else if (i == snapshot.currentIndex) {
@@ -85,15 +95,15 @@ internal fun filterSnapshotForOwners(
     }
 
     val filteredOriginal = if (snapshot.shuffleEnabled) {
-        snapshot.originalItems.filter { it.service in allowed }
+        snapshot.originalItems.filter(::canKeep)
     } else emptyList()
 
     val filtered = if (remaining.isEmpty()) null else QueueSnapshot(
         items = remaining,
         currentIndex = newIndex.coerceAtMost(remaining.lastIndex),
         positionMs = if (lostCurrent) 0L else snapshot.positionMs.coerceAtLeast(0L),
-        yandexOwner = if (Source.YANDEX in allowed) snapshot.yandexOwner else null,
-        vkOwner = if (Source.VK in allowed) snapshot.vkOwner else null,
+        yandexOwner = if (Source.YANDEX in allowed || remaining.any { it.service == Source.YANDEX }) snapshot.yandexOwner else null,
+        vkOwner = if (Source.VK in allowed || remaining.any { it.service == Source.VK }) snapshot.vkOwner else null,
         updatedAtMs = snapshot.updatedAtMs,
         repeatMode = snapshot.repeatMode,
         shuffleEnabled = snapshot.shuffleEnabled && filteredOriginal.isNotEmpty(),
@@ -148,7 +158,8 @@ internal class QueueStateController(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val positionIntervalMs: Long = 30_000L,
     private val onStorageFailure: () -> Unit = {},
-    private val onShuffleChanged: (Boolean) -> Unit = {}
+    private val onShuffleChanged: (Boolean) -> Unit = {},
+    private val isOfflineAvailable: (String) -> Boolean = { false }
 ) {
     private enum class RestoreState { PENDING, LOADING, DONE, CANCELLED }
 
@@ -203,7 +214,6 @@ internal class QueueStateController(
                 restoreState = RestoreState.CANCELLED
                 return
             }
-            if (owners.isEmpty()) return
             restoreState = RestoreState.LOADING
             scope.launch {
                 val snapshot = ioMutex.withLock {
@@ -307,7 +317,7 @@ internal class QueueStateController(
             return
         }
 
-        val result = filterSnapshotForOwners(snapshot, verifiedOwners)
+        val result = filterSnapshotForOwners(snapshot, verifiedOwners, isOfflineAvailable)
         if (result.mismatchedServices.isNotEmpty()) {
             val servicesToPrune = result.mismatchedServices
             enqueueIo {
@@ -343,12 +353,14 @@ internal class QueueStateController(
 
     private fun persistFullQueue(items: List<PersistedQueueItem>) {
         if (items.isEmpty()) return
-        val hasYandex = items.any { it.service == Source.YANDEX }
-        val hasVk = items.any { it.service == Source.VK }
-        val yandexOwner = if (hasYandex) verifiedOwners[Source.YANDEX]?.key else null
-        val vkOwner = if (hasVk) verifiedOwners[Source.VK]?.key else null
-        // Without verified ownership for every service in the queue, keep it memory-only.
-        if ((hasYandex && yandexOwner == null) || (hasVk && vkOwner == null)) {
+        val hasOnlineYandex = items.any { it.service == Source.YANDEX && !isOfflineAvailable(it.key) }
+        val hasOnlineVk = items.any { it.service == Source.VK && !isOfflineAvailable(it.key) }
+        val hasAnyYandex = items.any { it.service == Source.YANDEX }
+        val hasAnyVk = items.any { it.service == Source.VK }
+        val yandexOwner = if (hasAnyYandex) verifiedOwners[Source.YANDEX]?.key else null
+        val vkOwner = if (hasAnyVk) verifiedOwners[Source.VK]?.key else null
+        // Without verified ownership for non-downloaded online items, keep queue memory-only.
+        if ((hasOnlineYandex && yandexOwner == null) || (hasOnlineVk && vkOwner == null)) {
             trackedKeys = null
             checkpoint = null
             return

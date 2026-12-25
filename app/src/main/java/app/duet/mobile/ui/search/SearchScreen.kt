@@ -37,6 +37,10 @@ import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.clock
 import app.duet.mobile.core.filteredByService
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DONE
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DOWNLOADING
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
+import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.sync.SearchUiState
 import app.duet.mobile.ui.collection.trackCountLabel
 import app.duet.mobile.ui.components.CoverArt
@@ -63,6 +67,8 @@ private const val PREVIEW_TRACKS_COUNT = 6
 internal fun SearchScreen(
     state: SearchUiState,
     connected: Set<Source>,
+    offlineActive: Boolean,
+    downloads: DownloadsSnapshot,
     activeMediaId: String?,
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -75,6 +81,9 @@ internal fun SearchScreen(
     onAddToEnd: (Track) -> Unit,
     onStartTrackWave: (Track) -> Unit,
     onToggleLike: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onRemoveDownload: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
     onOpenPlaylist: (PlaylistItem) -> Unit,
     onOpenAlbum: (AlbumItem) -> Unit,
     onOpenArtist: (ArtistItem) -> Unit,
@@ -170,6 +179,16 @@ internal fun SearchScreen(
 
     if (state.loading) {
         LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(2.dp))
+    }
+
+    if (offlineActive) {
+        Text(
+            text = "Включён оффлайн-режим. Глобальный поиск по каталогам Яндекса и VK недоступен без сети — используйте строку поиска в «Избранном» для локальных и скачанных треков.",
+            color = sub,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 16.dp)
+        )
+        return
     }
 
     if (connected.isEmpty()) {
@@ -353,6 +372,10 @@ internal fun SearchScreen(
                         )
                     }
                     if (playable) {
+                        val dlStatus = downloads.byTrackKey[track.key]?.status
+                        val isDl = dlStatus == DOWNLOAD_STATUS_DONE ||
+                            dlStatus == DOWNLOAD_STATUS_DOWNLOADING ||
+                            dlStatus == DOWNLOAD_STATUS_QUEUED
                         Box {
                             IconButton(
                                 onClick = { focus.clearFocus(); menuOpen = true },
@@ -373,6 +396,19 @@ internal fun SearchScreen(
                                     text = { Text("Волна по треку") },
                                     onClick = { menuOpen = false; onStartTrackWave(track) }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Добавить в плейлист…") },
+                                    onClick = { menuOpen = false; onAddToPlaylist(track) }
+                                )
+                                if (track.source.isOnlineService) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (isDl) "Удалить из загрузок" else "Скачать оффлайн") },
+                                        onClick = {
+                                            menuOpen = false
+                                            if (isDl) onRemoveDownload(track) else onDownloadTrack(track)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

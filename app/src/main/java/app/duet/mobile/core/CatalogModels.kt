@@ -6,9 +6,10 @@ internal data class PlaylistItem(
     val title: String,
     val subtitle: String? = null,
     val trackCount: Int = 0,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val isLocalDuetPlaylist: Boolean = false
 ) {
-    val key: String get() = "${source.name}:pl:$id"
+    val key: String get() = if (isLocalDuetPlaylist) "DUET:pl:$id" else "${source.name}:pl:$id"
 }
 
 internal data class AlbumItem(

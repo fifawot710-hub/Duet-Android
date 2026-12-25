@@ -343,6 +343,7 @@ internal object Sources {
 
     /** Find an exact twin in the opposite connected service (for manual tap on unavailable track). */
     suspend fun findTwinInOtherService(track: Track): Track? {
+        if (!track.source.isOnlineService) return null
         val other = if (track.source == Source.YANDEX) Source.VK else Source.YANDEX
         return findTwinInService(track, other)
     }

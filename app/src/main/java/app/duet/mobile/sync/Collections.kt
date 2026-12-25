@@ -4,14 +4,24 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.duet.mobile.core.GlobalSearchResult
+import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.PlaylistItem
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveFeedbackEvent
 import app.duet.mobile.core.WaveMode
 import app.duet.mobile.core.WaveTuning
+import app.duet.mobile.database.DuetPlaylistRow
+import app.duet.mobile.database.DuetPlaylistTrackRow
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LocalAudioManager
+import app.duet.mobile.lyrics.LyricsRepository
+import app.duet.mobile.queue.localId
+import app.duet.mobile.settings.effectiveOfflineMode
 import app.duet.mobile.sources.Account
 import app.duet.mobile.sources.MusicSource
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import app.duet.mobile.core.weave
@@ -86,6 +96,40 @@ internal fun parseMediaKey(mediaId: String): Pair<Source, String>? =
     fullId(mediaId)?.let { Source.YANDEX to it }
         ?: previewId(mediaId)?.let { Source.YANDEX to it }
         ?: vkId(mediaId)?.let { Source.VK to it }
+        ?: localId(mediaId)?.let { Source.LOCAL to it }
+
+internal fun DuetPlaylistTrackRow.toTrackOrNull(): Track? {
+    val src = runCatching { Source.valueOf(service) }.getOrNull() ?: return null
+    val resolvedCover = DownloadManager.offlineCoverForTrackKey(trackKey) ?: coverUrl
+    return runCatching {
+        Track(
+            source = src,
+            id = trackId,
+            title = title,
+            artist = artist,
+            duration = durationMs.coerceAtLeast(0L),
+            albumId = albumId,
+            available = true,
+            coverUrl = resolvedCover,
+            localUri = localUri
+        )
+    }.getOrNull()
+}
+
+internal fun Track.toDuetPlaylistRow(playlistId: String, position: Int): DuetPlaylistTrackRow =
+    DuetPlaylistTrackRow(
+        playlistId = playlistId,
+        trackKey = key,
+        position = position,
+        service = source.name,
+        trackId = id,
+        title = title,
+        artist = artist,
+        durationMs = duration.coerceAtLeast(0L),
+        albumId = albumId,
+        coverUrl = coverUrl,
+        localUri = localUri
+    )
 
 internal data class PlaylistsState(
     val items: List<PlaylistItem> = emptyList(),
@@ -125,9 +169,102 @@ class Collections(app: Application) : AndroidViewModel(app) {
     private val db = LibraryDatabase.open(app)
     private val libraryDao = db.library()
     private val historyDao = db.history()
+    private val duetPlaylistDao = db.duetPlaylists()
     private val repository = LibraryRepository(libraryDao)
     internal val history: StateFlow<List<PlayHistoryRow>> = historyDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    internal val offlineActive: StateFlow<Boolean> = combine(
+        AppSettingsStore.state,
+        NetworkMonitor.status
+    ) { settings, net ->
+        effectiveOfflineMode(settings.offlineMode, settings.autoOfflineOnNoNetwork, net.isOnline)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    internal val duetPlaylists: StateFlow<List<PlaylistItem>> = combine(
+        duetPlaylistDao.observePlaylists(),
+        duetPlaylistDao.observeAllPlaylistTracks()
+    ) { rows, allTracks ->
+        val byPl = allTracks.groupBy { it.playlistId }
+        rows.map { row ->
+            val list = byPl[row.id].orEmpty()
+            val cover = list.firstNotNullOfOrNull { tr ->
+                DownloadManager.offlineCoverForTrackKey(tr.trackKey) ?: tr.coverUrl
+            }
+            PlaylistItem(
+                source = Source.LOCAL,
+                id = row.id,
+                title = row.title,
+                subtitle = "Плейлист Дуэта",
+                trackCount = list.size,
+                coverUrl = cover,
+                isLocalDuetPlaylist = true
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    internal fun observeDuetPlaylistTracks(playlistId: String): Flow<List<Track>> =
+        duetPlaylistDao.observeAllPlaylistTracks().map { all ->
+            all.filter { it.playlistId == playlistId }.mapNotNull { it.toTrackOrNull() }
+        }
+
+    internal suspend fun loadDuetPlaylistTracks(playlistId: String): List<Track> = withContext(Dispatchers.IO) {
+        duetPlaylistDao.getTracks(playlistId).mapNotNull { it.toTrackOrNull() }
+    }
+
+    internal fun createDuetPlaylist(
+        title: String,
+        initialTracks: List<Track> = emptyList(),
+        onDone: (String) -> Unit = {}
+    ) {
+        val clean = title.trim().ifEmpty { "Новый плейлист" }
+        val id = UUID.randomUUID().toString().replace("-", "").take(12)
+        val now = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                duetPlaylistDao.upsertPlaylist(DuetPlaylistRow(id, clean, now, now))
+                if (initialTracks.isNotEmpty()) {
+                    duetPlaylistDao.addTracks(id, initialTracks.mapIndexed { i, t -> t.toDuetPlaylistRow(id, i) }, now)
+                }
+            }
+            withContext(Dispatchers.Main) { onDone(id) }
+        }
+    }
+
+    internal fun renameDuetPlaylist(playlistId: String, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { duetPlaylistDao.renamePlaylist(playlistId, clean, System.currentTimeMillis()) }
+        }
+    }
+
+    internal fun deleteDuetPlaylist(playlistId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { duetPlaylistDao.deletePlaylist(playlistId) }
+        }
+    }
+
+    internal fun addTrackToDuetPlaylist(playlistId: String, track: Track, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val added = runCatching {
+                duetPlaylistDao.addTracks(playlistId, listOf(track.toDuetPlaylistRow(playlistId, 0)), System.currentTimeMillis()) > 0
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onDone(added) }
+        }
+    }
+
+    internal fun removeTrackFromDuetPlaylist(playlistId: String, trackKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { duetPlaylistDao.removeTrackAndReindex(playlistId, trackKey, System.currentTimeMillis()) }
+        }
+    }
+
+    internal fun moveTrackInDuetPlaylist(playlistId: String, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { duetPlaylistDao.moveTrack(playlistId, fromIndex, toIndex, System.currentTimeMillis()) }
+        }
+    }
 
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -136,25 +273,35 @@ class Collections(app: Application) : AndroidViewModel(app) {
     }
     private class Loaded(val ownerKey: String?, val part: LibraryPart)
     private val live = mutableMapOf<Source, Loaded>()
-    private val libraryLocks = Source.entries.associateWith { Mutex() }
+    private val libraryLocks = Source.ONLINE_SERVICES.associateWith { Mutex() }
     private var vkCopies = emptyMap<String, String>()
     private val syncing = mutableSetOf<Source>()
     private val lastSyncedAtMs = mutableMapOf<Source, Long>()
-    private val triggers = Source.entries.associateWith { MutableStateFlow(SyncTrigger()) }
+    private val triggers = Source.ONLINE_SERVICES.associateWith { MutableStateFlow(SyncTrigger()) }
+    private var cloudPlaylists: List<PlaylistItem> = emptyList()
+    private var cloudPlaylistsLoading: Boolean = false
+    private var cloudPlaylistsWarnings: Map<Source, String> = emptyMap()
     private var playlistsJob: Job? = null
     private var searchJob: Job? = null
     private var tuningJob: Job? = null
 
     fun retry(service: Source) {
+        if (!service.isOnlineService) return
         bump(service, force = true, allowMassDrop = false)
     }
 
     fun acceptMassDrop(service: Source) {
+        if (!service.isOnlineService) return
         bump(service, force = true, allowMassDrop = true)
     }
 
     fun refreshAll() {
-        for (service in Source.entries) {
+        if (offlineActive.value) {
+            LocalAudioManager.rescanAll()
+            DownloadManager.verifyFilesAsync()
+            return
+        }
+        for (service in Source.ONLINE_SERVICES) {
             if (Sources.source(service).isConnected() && service !in syncing) {
                 bump(service, force = true, allowMassDrop = false)
             }
@@ -163,6 +310,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshService(service: Source) {
+        if (!service.isOnlineService) return
         if (Sources.source(service).isConnected() && service !in syncing) {
             bump(service, force = true, allowMassDrop = false)
         }
@@ -171,12 +319,13 @@ class Collections(app: Application) : AndroidViewModel(app) {
 
     /** Level-2 foreground sync: quietly re-check according to user's AutoSyncPolicy, never blocking UI. */
     fun onForeground() {
+        if (offlineActive.value) return
         if (AppSettingsStore.state.value.uncensorEnabled) {
             Sources.refreshUncensorNow(force = false)
         }
         val intervalMs = AppSettingsStore.state.value.autoSyncPolicy.intervalMs ?: return
         val now = System.currentTimeMillis()
-        for (service in Source.entries) {
+        for (service in Source.ONLINE_SERVICES) {
             if (!Sources.source(service).isConnected() || service in syncing) continue
             val issue = live[service]?.part?.issue
             val last = lastSyncedAtMs[service] ?: 0L
@@ -187,15 +336,35 @@ class Collections(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun publishPlaylists() {
+        val local = duetPlaylists.value
+        val items = if (offlineActive.value) local else local + cloudPlaylists
+        playlists.value = PlaylistsState(
+            items = items,
+            loading = !offlineActive.value && cloudPlaylistsLoading,
+            warnings = if (offlineActive.value) emptyMap() else cloudPlaylistsWarnings
+        )
+    }
+
     internal fun loadPlaylists(force: Boolean = false) {
         playlistsJob?.cancel()
+        if (offlineActive.value) {
+            cloudPlaylistsLoading = false
+            publishPlaylists()
+            return
+        }
         playlistsJob = viewModelScope.launch {
             val connected = Sources.connections.value.filter { it.connected }.map { it.service }
             if (connected.isEmpty()) {
-                playlists.value = PlaylistsState()
+                cloudPlaylists = emptyList()
+                cloudPlaylistsLoading = false
+                cloudPlaylistsWarnings = emptyMap()
+                publishPlaylists()
                 return@launch
             }
-            playlists.value = playlists.value.copy(loading = true, warnings = emptyMap())
+            cloudPlaylistsLoading = true
+            cloudPlaylistsWarnings = emptyMap()
+            publishPlaylists()
             val yaDeferred = if (Source.YANDEX in connected) async {
                 runCatching { Sources.yandex.playlists(force) }
             } else null
@@ -221,11 +390,10 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 }
             ).orEmpty()
 
-            playlists.value = PlaylistsState(
-                items = weave(yaList, vkList),
-                loading = false,
-                warnings = warnings
-            )
+            cloudPlaylists = weave(yaList, vkList)
+            cloudPlaylistsLoading = false
+            cloudPlaylistsWarnings = warnings
+            publishPlaylists()
         }
     }
 
@@ -357,6 +525,10 @@ class Collections(app: Application) : AndroidViewModel(app) {
 
     private fun react(track: Track, inWave: Boolean, dislike: Boolean, onDone: (Result<Boolean>) -> Unit) {
         val service = track.source
+        if (!service.isOnlineService) {
+            onDone(Result.failure(IllegalStateException("Локальный файл уже хранится на телефоне")))
+            return
+        }
         val src = Sources.source(service)
         val account = src.getAccount()
         if (!src.isConnected() || account?.libraryOwner == null) {
@@ -433,6 +605,25 @@ class Collections(app: Application) : AndroidViewModel(app) {
     init {
         Sources.init(app)
         AppSettingsStore.init(app)
+        NetworkMonitor.init(app)
+        DownloadManager.init(app)
+        LocalAudioManager.init(app)
+        LyricsRepository.init(app)
+        viewModelScope.launch {
+            duetPlaylists.collect { publishPlaylists() }
+        }
+        viewModelScope.launch {
+            combine(
+                offlineActive,
+                DownloadManager.state,
+                LocalAudioManager.state
+            ) { off, dl, loc -> Triple(off, dl.doneCount, loc.tracks.size to loc.folders.map { it.mode }) }
+                .distinctUntilChanged()
+                .collect {
+                    publish()
+                    publishPlaylists()
+                }
+        }
         viewModelScope.launch {
             AppSettingsStore.state
                 .map { it.recentSearches }
@@ -463,7 +654,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 }
         }
         // A slow source must not hold up the other tab or publish after a disconnect.
-        for (service in Source.entries) viewModelScope.launch {
+        for (service in Source.ONLINE_SERVICES) viewModelScope.launch {
             Sources.connections.map { state -> state.first { it.service == service } }
                 .map { it.connected to it.account?.libraryOwner }
                 .distinctUntilChanged()
@@ -519,7 +710,40 @@ class Collections(app: Application) : AndroidViewModel(app) {
     }
 
     private fun publish() {
-        if (!Sources.initialized.value && live.isEmpty()) return
+        val isOffline = offlineActive.value
+        val localTracks = LocalAudioManager.tracksForMode(offlineActive = isOffline)
+        val downloadedTracks = DownloadManager.downloadedAsTracks()
+
+        if (!Sources.initialized.value && live.isEmpty() && localTracks.isEmpty() && downloadedTracks.isEmpty()) return
+
+        if (isOffline) {
+            val doneKeys = DownloadManager.state.value.doneTrackKeys
+            // Keep library order for downloaded favorites, then append downloaded tracks from playlists/search.
+            val favDownloaded = weave(
+                live[Source.YANDEX]?.part?.tracks.orEmpty(),
+                live[Source.VK]?.part?.tracks.orEmpty()
+            ).filter { it.key in doneKeys }.map { t ->
+                val localCover = DownloadManager.offlineCoverForTrackKey(t.key)
+                if (localCover != null) t.copy(available = true, coverUrl = localCover) else t.copy(available = true)
+            }
+            val seen = favDownloaded.mapTo(HashSet()) { it.key }
+            val extraDownloaded = downloadedTracks.filter { it.key !in seen }
+            val combinedOffline = favDownloaded + extraDownloaded + localTracks
+            library.value = Library(
+                tracks = combinedOffline,
+                message = if (combinedOffline.isEmpty()) {
+                    "В оффлайн-режиме пока пусто. Скачайте треки или добавьте папку телефона в «Настройках → Загрузки и оффлайн»."
+                } else null,
+                warnings = emptyMap(),
+                syncing = LocalAudioManager.state.value.scanning,
+                syncingServices = emptySet(),
+                lastSyncedAt = lastSyncedAtMs.toMap(),
+                vkCopies = vkCopies,
+                massDropServices = emptySet()
+            )
+            return
+        }
+
         val warnings = mutableMapOf<Source, String>()
         val massDrops = mutableSetOf<Source>()
         val connections = Sources.connections.value
@@ -544,12 +768,14 @@ class Collections(app: Application) : AndroidViewModel(app) {
             if (reason != null) warnings[service] = "${service.label}: $reason"
             return part.tracks
         }
-        val tracks = weave(part(Source.YANDEX), part(Source.VK))
+        val onlineTracks = weave(part(Source.YANDEX), part(Source.VK))
+        val tracks = onlineTracks + localTracks
+        val showConnectHint = connections.none { it.connected } && localTracks.isEmpty()
         library.value = Library(
             tracks = tracks,
-            message = "Подключи аккаунт в «Настройках → Аккаунты».".takeIf { connections.none { it.connected } },
+            message = "Подключи аккаунт в «Настройках → Аккаунты» или добавь папку телефона.".takeIf { showConnectHint },
             warnings = warnings,
-            syncing = syncing.isNotEmpty(),
+            syncing = syncing.isNotEmpty() || LocalAudioManager.state.value.scanning,
             syncingServices = syncing.toSet(),
             lastSyncedAt = lastSyncedAtMs.toMap(),
             vkCopies = vkCopies,

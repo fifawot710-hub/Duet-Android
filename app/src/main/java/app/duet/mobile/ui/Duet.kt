@@ -39,9 +39,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
 import app.duet.mobile.core.CollectionDetail
+import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.Samples
 import app.duet.mobile.playback.TrackRescueRegistry
@@ -50,13 +53,16 @@ import app.duet.mobile.playback.startPlaylist
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import app.duet.mobile.queue.isDirectlyPlayable
 import app.duet.mobile.queue.streamSource
 import app.duet.mobile.settings.AppSettingsStore
 import app.duet.mobile.settings.NotificationTapAction
 import app.duet.mobile.sources.Sources
 import app.duet.mobile.sync.Collections
 import app.duet.mobile.ui.collection.DetailScreen
+import app.duet.mobile.ui.collection.PlaylistPickerDialog
 import app.duet.mobile.ui.collection.PlaylistsView
+import app.duet.mobile.ui.collection.trackCountLabel
 import app.duet.mobile.ui.library.Catalogue
 import app.duet.mobile.ui.library.HistoryView
 import app.duet.mobile.ui.player.FullPlayer
@@ -71,6 +77,7 @@ import app.duet.mobile.ui.services.SignInPage
 import app.duet.mobile.ui.settings.SettingsScreen
 import app.duet.mobile.ui.settings.SettingsSection
 import app.duet.mobile.ui.theme.gold
+import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
@@ -102,7 +109,12 @@ fun Duet(
 ) {
     val library by model.library.collectAsStateWithLifecycle()
     val playlistsState by model.playlists.collectAsStateWithLifecycle()
+    val duetPlaylists by model.duetPlaylists.collectAsStateWithLifecycle()
     val historyRows by model.history.collectAsStateWithLifecycle()
+    val offlineActive by model.offlineActive.collectAsStateWithLifecycle()
+    val downloads by DownloadManager.state.collectAsStateWithLifecycle()
+    val localState by LocalAudioManager.state.collectAsStateWithLifecycle()
+    val netStatus by NetworkMonitor.status.collectAsStateWithLifecycle()
     val searchState by model.search.collectAsStateWithLifecycle()
     val waveTuningState by model.waveTuning.collectAsStateWithLifecycle()
     val likeBusy by model.likeBusy.collectAsStateWithLifecycle()
@@ -112,10 +124,11 @@ fun Duet(
     val connections by Sources.connections.collectAsStateWithLifecycle()
     val signing by Sources.signing.collectAsStateWithLifecycle()
     val connected = connections.filter { it.connected }.map { it.service }.toSet()
+    val offlineReadyKeys = downloads.doneTrackKeys
 
     // Quietly check GitHub Releases once per 24h after startup settles.
-    LaunchedEffect(settingsLoaded, appSettings.autoCheckUpdates) {
-        if (settingsLoaded && appSettings.autoCheckUpdates) {
+    LaunchedEffect(settingsLoaded, appSettings.autoCheckUpdates, offlineActive) {
+        if (settingsLoaded && appSettings.autoCheckUpdates && !offlineActive) {
             delay(5_000L)
             UpdateManager.checkIfDue()
         }
@@ -135,6 +148,7 @@ fun Duet(
     var playlistFilter by rememberSaveable { mutableStateOf<Source?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     var detail by remember { mutableStateOf<CollectionDetail?>(null) }
+    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
     var pendingOpenPlayer by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -181,6 +195,13 @@ fun Duet(
         settingsSection = SettingsSection.ACCOUNTS
     }
 
+    fun openOfflineSettings() {
+        detail = null
+        startTabApplied = true
+        tab = TAB_SETTINGS
+        settingsSection = SettingsSection.OFFLINE
+    }
+
     LaunchedEffect(playerState.hasQueue) {
         if (!playerState.hasQueue) playerExpanded = false
     }
@@ -222,7 +243,10 @@ fun Duet(
     }
 
     fun startTracks(tracks: List<Track>, start: Int, shuffled: Boolean = false) {
-        val playable = tracks.filter { it.available && it.source in connected }
+        val playable = tracks.filter { t ->
+            if (offlineActive) t.source == Source.LOCAL || t.key in offlineReadyKeys
+            else t.isDirectlyPlayable(connected, offlineReadyKeys)
+        }
         if (playable.isEmpty()) return
         val idx = if (shuffled) Random.nextInt(playable.size) else start.coerceIn(0, playable.lastIndex)
         startQueue(playable.map { it.streamSource().asMediaItem() }, idx)
@@ -232,7 +256,9 @@ fun Duet(
     }
 
     fun enqueueNext(track: Track) {
-        if (player?.isConnected != true || !track.available || track.source !in connected) return
+        val canQueue = if (offlineActive) track.source == Source.LOCAL || track.key in offlineReadyKeys
+        else track.isDirectlyPlayable(connected, offlineReadyKeys)
+        if (player?.isConnected != true || !canQueue) return
         val item = track.streamSource().asMediaItem()
         if (player.mediaItemCount == 0) {
             startQueue(listOf(item), 0)
@@ -244,7 +270,9 @@ fun Duet(
     }
 
     fun enqueueEnd(track: Track) {
-        if (player?.isConnected != true || !track.available || track.source !in connected) return
+        val canQueue = if (offlineActive) track.source == Source.LOCAL || track.key in offlineReadyKeys
+        else track.isDirectlyPlayable(connected, offlineReadyKeys)
+        if (player?.isConnected != true || !canQueue) return
         val item = track.streamSource().asMediaItem()
         if (player.mediaItemCount == 0) {
             startQueue(listOf(item), 0)
@@ -252,6 +280,24 @@ fun Duet(
             player.addMediaItem(item)
             toast("В конец очереди: ${track.title}")
         }
+    }
+
+    fun enqueueDownloads(tracks: List<Track>) {
+        if (offlineActive) {
+            toast("Отключите оффлайн-режим, чтобы скачивать новые треки")
+            return
+        }
+        val added = DownloadManager.enqueue(tracks)
+        when {
+            added == 0 -> toast("Эти треки уже скачаны или в очереди")
+            added == 1 -> toast("Добавлено в загрузку (Music/Duet)")
+            else -> toast("В очередь загрузки: ${trackCountLabel(added)}")
+        }
+    }
+
+    fun removeDownload(track: Track) {
+        DownloadManager.remove(track.key)
+        toast("Удалено из загрузок: ${track.title}")
     }
 
     fun handleToggleLike(track: Track) {
@@ -281,6 +327,10 @@ fun Duet(
     }
 
     fun startWave(mode: WaveMode) {
+        if (offlineActive) {
+            toast("«Моя волна» требует интернет — отключите оффлайн-режим")
+            return
+        }
         if (player?.isConnected != true) {
             toast("Плеер ещё подключается…")
             return
@@ -293,8 +343,16 @@ fun Duet(
             toast("Плеер ещё подключается…")
             return
         }
-        if (track.source !in connected) {
+        if (offlineActive) {
+            toast("Волна по треку недоступна в оффлайн-режиме")
+            return
+        }
+        if (track.source.isOnlineService && track.source !in connected) {
             toast("Подключите ${track.source.label} в «Настройках → Аккаунты»")
+            return
+        }
+        if (track.source == Source.LOCAL && connected.isEmpty()) {
+            toast("Для волны по локальному файлу подключите Яндекс или VK")
             return
         }
         player.sendCustomCommand(
@@ -376,6 +434,10 @@ fun Duet(
                             if (activeDetail != null) {
                                 DetailScreen(
                                     detail = activeDetail,
+                                    connected = connected,
+                                    offlineActive = offlineActive,
+                                    downloads = downloads,
+                                    observeLocalPlaylistTracks = model::observeDuetPlaylistTracks,
                                     activeMediaId = playerState.currentMediaId,
                                     isPlaying = playerState.playing,
                                     onTogglePlayPause = { togglePlayPause(player) },
@@ -386,7 +448,15 @@ fun Duet(
                                     onPlayNext = ::enqueueNext,
                                     onAddToEnd = ::enqueueEnd,
                                     onStartTrackWave = ::startTrackWave,
-                                    onToggleLike = ::handleToggleLike
+                                    onToggleLike = ::handleToggleLike,
+                                    onDownloadTracks = ::enqueueDownloads,
+                                    onRemoveDownload = ::removeDownload,
+                                    onAddToPlaylist = { playlistPickerTrack = it },
+                                    onRemoveFromLocalPlaylist = { plId, key ->
+                                        model.removeTrackFromDuetPlaylist(plId, key)
+                                        toast("Убрано из плейлиста")
+                                    },
+                                    onMoveInLocalPlaylist = model::moveTrackInDuetPlaylist
                                 )
                             } else {
                                 if (connectionError) {
@@ -474,7 +544,7 @@ fun Duet(
                                         PullToRefreshBox(
                                             isRefreshing = pullRefreshActive,
                                             onRefresh = {
-                                                if (connected.isNotEmpty() && favoritesSection != 2) {
+                                                if (favoritesSection != 2 && (connected.isNotEmpty() || offlineActive)) {
                                                     pullRefreshActive = true
                                                     if (favoritesSection == 0) model.refreshAll()
                                                     else model.loadPlaylists(force = true)
@@ -524,19 +594,73 @@ fun Duet(
                                                             )
                                                         }
                                                     }
-                                                    if (connected.isNotEmpty() && favoritesSection != 2) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            val next = !appSettings.offlineMode
+                                                            AppSettingsStore.setOfflineMode(next)
+                                                            toast(
+                                                                if (next) "Оффлайн-режим: только треки на телефоне"
+                                                                else if (appSettings.autoOfflineOnNoNetwork && !netStatus.isOnline)
+                                                                    "Авто-оффлайн активен, пока нет сети"
+                                                                else "Онлайн-режим: сервисы + локальные папки"
+                                                            )
+                                                        },
+                                                        modifier = Modifier.size(44.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = PlayerIcons.CloudOff,
+                                                            contentDescription = if (offlineActive) "Оффлайн-режим включён" else "Включить оффлайн-режим",
+                                                            tint = if (offlineActive) mint else sub
+                                                        )
+                                                    }
+                                                    if ((connected.isNotEmpty() || offlineActive) && favoritesSection != 2) {
                                                         IconButton(
                                                             onClick = {
                                                                 if (favoritesSection == 0) model.refreshAll()
                                                                 else model.loadPlaylists(force = true)
                                                             },
                                                             enabled = !isSectionSyncing,
-                                                            modifier = Modifier.size(48.dp)
+                                                            modifier = Modifier.size(44.dp)
                                                         ) {
                                                             Icon(
                                                                 Icons.Default.Refresh,
-                                                                if (favoritesSection == 0) "Обновить избранное" else "Обновить плейлисты",
+                                                                if (favoritesSection == 0) "Обновить" else "Обновить плейлисты",
                                                                 tint = if (isSectionSyncing) sub else sky
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                if (offlineActive) {
+                                                    val autoBanner = !appSettings.offlineMode && appSettings.autoOfflineOnNoNetwork && !netStatus.isOnline
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(bottom = 6.dp)
+                                                            .background(mint.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(PlayerIcons.CloudOff, null, tint = mint, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = if (autoBanner) "Оффлайн (нет сети) · только локальные"
+                                                            else "Оффлайн-режим · только треки на телефоне",
+                                                            color = mint,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        TextButton(
+                                                            onClick = {
+                                                                if (appSettings.offlineMode) AppSettingsStore.setOfflineMode(false)
+                                                                else openOfflineSettings()
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (appSettings.offlineMode) "Онлайн" else "Настроить",
+                                                                color = sky,
+                                                                fontSize = 12.sp
                                                             )
                                                         }
                                                     }
@@ -550,6 +674,9 @@ fun Duet(
                                                         onFilter = { filter = it },
                                                         state = list,
                                                         connected = connected,
+                                                        offlineActive = offlineActive,
+                                                        downloads = downloads,
+                                                        hasLocalFolders = localState.folders.isNotEmpty(),
                                                         activeMediaId = playerState.currentMediaId,
                                                         isPlaying = playerState.playing,
                                                         onTogglePlayPause = { togglePlayPause(player) },
@@ -562,7 +689,11 @@ fun Duet(
                                                         autoRescueEnabled = appSettings.autoRescueUnavailable,
                                                         onRescueTrack = ::rescueAndPlay,
                                                         onStartTrackWave = ::startTrackWave,
-                                                        onOpenAccounts = ::openAccounts
+                                                        onDownloadTracks = ::enqueueDownloads,
+                                                        onRemoveDownload = ::removeDownload,
+                                                        onAddToPlaylist = { playlistPickerTrack = it },
+                                                        onOpenAccounts = ::openAccounts,
+                                                        onOpenOfflineSettings = ::openOfflineSettings
                                                     ) { items, start ->
                                                         startQueue(items, start)
                                                     }
@@ -571,20 +702,39 @@ fun Duet(
                                                         filter = playlistFilter,
                                                         onFilter = { playlistFilter = it },
                                                         connected = connected,
+                                                        offlineActive = offlineActive,
                                                         onOpenAccounts = ::openAccounts,
-                                                        onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) }
+                                                        onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
+                                                        onCreatePlaylist = { name ->
+                                                            model.createDuetPlaylist(name) {
+                                                                toast("Создан плейлист «$name»")
+                                                            }
+                                                        },
+                                                        onRenamePlaylist = { id, newName ->
+                                                            model.renameDuetPlaylist(id, newName)
+                                                            toast("Плейлист переименован")
+                                                        },
+                                                        onDeletePlaylist = { id ->
+                                                            model.deleteDuetPlaylist(id)
+                                                            toast("Плейлист удалён")
+                                                        }
                                                     )
                                                     else -> HistoryView(
                                                         rows = historyRows,
                                                         historyEnabled = appSettings.historyEnabled,
                                                         connected = connected,
+                                                        offlineActive = offlineActive,
+                                                        downloads = downloads,
                                                         activeMediaId = playerState.currentMediaId,
                                                         isPlaying = playerState.playing,
                                                         onTogglePlayPause = { togglePlayPause(player) },
                                                         onPlayTracks = { tracks, idx -> startTracks(tracks, idx, shuffled = false) },
                                                         onPlayNext = ::enqueueNext,
                                                         onAddToEnd = ::enqueueEnd,
-                                                        onStartTrackWave = ::startTrackWave
+                                                        onStartTrackWave = ::startTrackWave,
+                                                        onDownloadTrack = { enqueueDownloads(listOf(it)) },
+                                                        onRemoveDownload = ::removeDownload,
+                                                        onAddToPlaylist = { playlistPickerTrack = it }
                                                     )
                                                 }
                                             }
@@ -594,6 +744,8 @@ fun Duet(
                                     TAB_SEARCH -> SearchScreen(
                                         state = searchState,
                                         connected = connected,
+                                        offlineActive = offlineActive,
+                                        downloads = downloads,
                                         activeMediaId = playerState.currentMediaId,
                                         isPlaying = playerState.playing,
                                         onTogglePlayPause = { togglePlayPause(player) },
@@ -606,6 +758,9 @@ fun Duet(
                                         onAddToEnd = ::enqueueEnd,
                                         onStartTrackWave = ::startTrackWave,
                                         onToggleLike = ::handleToggleLike,
+                                        onDownloadTrack = { enqueueDownloads(listOf(it)) },
+                                        onRemoveDownload = ::removeDownload,
+                                        onAddToPlaylist = { playlistPickerTrack = it },
                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
                                         onOpenAlbum = { alb -> detail = CollectionDetail.Album(alb) },
                                         onOpenArtist = { art -> detail = CollectionDetail.Artist(art) },
@@ -697,13 +852,38 @@ fun Duet(
                         state = playerState,
                         player = player,
                         connected = connected,
+                        offlineActive = offlineActive,
+                        downloads = downloads,
                         isLiked = isLiked,
                         likeBusy = likeBusy,
                         onToggleLike = ::handleToggleLike,
                         onDislike = ::handleDislike,
                         onStartTrackWave = ::startTrackWave,
+                        onDownloadTrack = { enqueueDownloads(listOf(it)) },
+                        onRemoveDownload = ::removeDownload,
+                        onAddToPlaylist = { playlistPickerTrack = it },
                         keepScreenOn = appSettings.keepScreenOnInPlayer,
                         onCollapse = { playerExpanded = false }
+                    )
+                }
+
+                playlistPickerTrack?.let { pickTrack ->
+                    PlaylistPickerDialog(
+                        track = pickTrack,
+                        duetPlaylists = duetPlaylists,
+                        onDismiss = { playlistPickerTrack = null },
+                        onSelectPlaylist = { pl ->
+                            playlistPickerTrack = null
+                            model.addTrackToDuetPlaylist(pl.id, pickTrack) { added ->
+                                toast(if (added) "Добавлено в «${pl.title}»" else "Трек уже есть в «${pl.title}»")
+                            }
+                        },
+                        onCreateAndAdd = { newName ->
+                            playlistPickerTrack = null
+                            model.createDuetPlaylist(newName, listOf(pickTrack)) {
+                                toast("Создан плейлист «$newName» и добавлен трек")
+                            }
+                        }
                     )
                 }
             }

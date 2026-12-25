@@ -39,7 +39,8 @@ class LibraryTest {
         assertNotEquals(a.key,b.key)
     }
     @Test fun origins() {
-        Source.entries.forEach { assertTrue(it.permits(it.home)); assertTrue(it.permits(it.login)) }
+        Source.ONLINE_SERVICES.forEach { assertTrue(it.permits(it.home)); assertTrue(it.permits(it.login)) }
+        assertFalse(Source.LOCAL.permits("https://vk.com/"))
         assertTrue(Source.YANDEX.permits(a.link))
         assertTrue(Source.VK.permits(b.link))
         assertTrue(Source.VK.permits("https://id.vk.ru/"))
@@ -57,7 +58,7 @@ class LibraryTest {
         assertEquals("https://id.yandex.ru/", Source.YANDEX.profile)
         assertEquals("https://vk.ru/audio",Source.VK.home)
         assertEquals("https://m.vk.ru/feed", Source.VK.profile)
-        Source.entries.forEach { s ->
+        Source.ONLINE_SERVICES.forEach { s ->
             assertTrue(s.permits(s.profile))
             assertFalse(s.profile == s.home)
             assertFalse(s.login.contains("music.yandex"))

@@ -9,11 +9,14 @@ import androidx.media3.session.MediaController
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LOCAL_ART_PREFIX
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.playbackMessage
 import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.itemService
+import app.duet.mobile.queue.localId
 import app.duet.mobile.queue.previewId
 import app.duet.mobile.queue.vkId
 import app.duet.mobile.sync.parseMediaKey
@@ -23,11 +26,18 @@ import kotlinx.coroutines.delay
  * Map library tracks to queue media keys (`yandex/<id>`, `preview/<id>`, `vk/<id>`)
  * so covers stay available even for queues restored before `coverUrl` existed in Room.
  */
+private fun isSupportedCoverUri(uri: String?): Boolean =
+    !uri.isNullOrBlank() && (
+        uri.startsWith("https://") ||
+            uri.startsWith("file://") ||
+            uri.startsWith(LOCAL_ART_PREFIX)
+        )
+
 internal fun buildCoverLookup(tracks: List<Track>): Map<String, String> {
     if (tracks.isEmpty()) return emptyMap()
     val map = HashMap<String, String>(tracks.size)
     for (track in tracks) {
-        val cover = track.coverUrl?.takeIf { it.startsWith("https://") } ?: continue
+        val cover = track.coverUrl?.takeIf(::isSupportedCoverUri) ?: continue
         when (track.source) {
             Source.YANDEX -> {
                 map["yandex/${track.id}"] = cover
@@ -35,6 +45,9 @@ internal fun buildCoverLookup(tracks: List<Track>): Map<String, String> {
             }
             Source.VK -> {
                 map["vk/${track.id}"] = cover
+            }
+            Source.LOCAL -> {
+                map["local/${track.id}"] = cover
             }
         }
     }
@@ -45,13 +58,16 @@ internal fun resolveCoverUrl(
     artworkUri: String?,
     mediaId: String,
     coverLookup: Map<String, String>
-): String? = artworkUri?.takeIf { it.startsWith("https://") } ?: coverLookup[mediaId]
+): String? = DownloadManager.offlineCoverForMediaKey(mediaId)
+    ?: artworkUri?.takeIf(::isSupportedCoverUri)
+    ?: coverLookup[mediaId]
 
 internal fun isTrackActive(track: Track, activeMediaId: String?): Boolean {
     if (activeMediaId.isNullOrEmpty()) return false
     return when (track.source) {
         Source.YANDEX -> activeMediaId == "yandex/${track.id}" || activeMediaId == "preview/${track.id}"
         Source.VK -> activeMediaId == "vk/${track.id}"
+        Source.LOCAL -> activeMediaId == "local/${track.id}"
     }
 }
 
@@ -232,6 +248,7 @@ internal fun rememberPlayerUiState(
             errorMessage = player.playerError?.let { err ->
                 val key = player.currentMediaItem?.mediaId.orEmpty()
                 when {
+                    localId(key) != null -> "Локальный файл не найден или перемещён. Пересканируйте папку в «Настройках → Загрузки и оффлайн»."
                     previewId(key) != null -> "Не удалось загрузить фрагмент Яндекса. Попробуй ещё раз или выбери другой трек."
                     fullId(key) != null -> "Полный трек не загрузился. Проверь интернет и вход в «Настройках → Аккаунты». Фрагмент не подставлен."
                     vkId(key) != null -> "Трек VK не загрузился. Проверь интернет и вход в «Настройках → Аккаунты»."

@@ -39,9 +39,14 @@ import androidx.media3.session.MediaController
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.clock
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DONE
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DOWNLOADING
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
+import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.ui.components.CoverArt
 import app.duet.mobile.ui.theme.gold
+import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
@@ -56,11 +61,16 @@ internal fun FullPlayer(
     state: PlayerUiState,
     player: MediaController?,
     connected: Set<Source>,
+    offlineActive: Boolean,
+    downloads: DownloadsSnapshot,
     isLiked: (Track) -> Boolean,
     likeBusy: Set<String>,
     onToggleLike: (Track) -> Unit,
     onDislike: (Track) -> Unit,
     onStartTrackWave: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onRemoveDownload: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
     keepScreenOn: Boolean = false
@@ -290,45 +300,91 @@ internal fun FullPlayer(
                         }
                     }
 
-                    // Dislike (left of Like), Like, wave badge & "Волна по треку" button
+                    // Action row: Dislike/Like (online), Download, Add to playlist, and Track Wave
                     val currentTrack = state.currentAsTrack()
-                    if (currentTrack != null && currentTrack.source in connected) {
-                        val liked = isLiked(currentTrack)
+                    if (currentTrack != null) {
+                        val isOnlineConnected = currentTrack.source.isOnlineService && currentTrack.source in connected && !offlineActive
+                        val dlStatus = downloads.byTrackKey[currentTrack.key]?.status
+                        val isDownloaded = dlStatus == DOWNLOAD_STATUS_DONE
+                        val isDownloading = dlStatus == DOWNLOAD_STATUS_DOWNLOADING || dlStatus == DOWNLOAD_STATUS_QUEUED
+                        val liked = isOnlineConnected && isLiked(currentTrack)
                         val busy = currentTrack.key in likeBusy
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Start
                         ) {
+                            if (isOnlineConnected) {
+                                IconButton(
+                                    onClick = { onDislike(currentTrack) },
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .semantics { contentDescription = "Не нравится" }
+                                ) {
+                                    Icon(
+                                        imageVector = PlayerIcons.HeartOff,
+                                        contentDescription = null,
+                                        tint = sub,
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onToggleLike(currentTrack) },
+                                    enabled = !busy,
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .semantics {
+                                            contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
+                                        contentDescription = null,
+                                        tint = if (liked) Color(0xFFFF5C8A) else Color(0xFFF6F4FC),
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                }
+                            }
                             IconButton(
-                                onClick = { onDislike(currentTrack) },
+                                onClick = { onAddToPlaylist(currentTrack) },
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .semantics { contentDescription = "Не нравится" }
+                                    .size(46.dp)
+                                    .semantics { contentDescription = "Добавить в плейлист" }
                             ) {
                                 Icon(
-                                    imageVector = PlayerIcons.HeartOff,
+                                    imageVector = PlayerIcons.PlaylistAdd,
                                     contentDescription = null,
-                                    tint = sub,
-                                    modifier = Modifier.size(26.dp)
+                                    tint = Color(0xFFF6F4FC),
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = { onToggleLike(currentTrack) },
-                                enabled = !busy,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .semantics {
-                                        contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                            if (currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)) {
+                                IconButton(
+                                    onClick = {
+                                        if (isDownloaded || isDownloading) onRemoveDownload(currentTrack)
+                                        else onDownloadTrack(currentTrack)
+                                    },
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .semantics {
+                                            contentDescription = if (isDownloaded) "Удалить из загрузок" else "Скачать оффлайн"
+                                        }
+                                ) {
+                                    if (isDownloading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = sky
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isDownloaded) PlayerIcons.DownloadDone else PlayerIcons.Download,
+                                            contentDescription = null,
+                                            tint = if (isDownloaded) mint else Color(0xFFF6F4FC),
+                                            modifier = Modifier.size(23.dp)
+                                        )
                                     }
-                            ) {
-                                Icon(
-                                    imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
-                                    contentDescription = null,
-                                    tint = if (liked) Color(0xFFFF5C8A) else Color(0xFFF6F4FC),
-                                    modifier = Modifier.size(26.dp)
-                                )
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             if (state.waveActive) {
@@ -341,21 +397,23 @@ internal fun FullPlayer(
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 150.dp).padding(end = 4.dp)
+                                    modifier = Modifier.widthIn(max = 120.dp).padding(end = 4.dp)
                                 )
                             }
-                            IconButton(
-                                onClick = { onStartTrackWave(currentTrack) },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .semantics { contentDescription = "Волна по треку" }
-                            ) {
-                                Icon(
-                                    imageVector = PlayerIcons.Wave,
-                                    contentDescription = null,
-                                    tint = sky,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            if (!offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))) {
+                                IconButton(
+                                    onClick = { onStartTrackWave(currentTrack) },
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .semantics { contentDescription = "Волна по треку" }
+                                ) {
+                                    Icon(
+                                        imageVector = PlayerIcons.Wave,
+                                        contentDescription = null,
+                                        tint = sky,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -590,6 +648,8 @@ internal fun FullPlayer(
                 state = state,
                 player = player,
                 onStartTrackWave = onStartTrackWave,
+                onAddToPlaylist = onAddToPlaylist,
+                onDownloadTrack = onDownloadTrack,
                 onClose = { queueOpen = false }
             )
         }

@@ -18,6 +18,7 @@ internal fun Track.yandexPlayIntent(): Intent? = yandexQuery?.let { query ->
 }
 
 internal fun Context.openTrack(track: Track) {
+    if (!track.source.isOnlineService) return
     val intent = Intent(Intent.ACTION_VIEW,track.playerLink.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
     for (app in track.source.players) {
         try {

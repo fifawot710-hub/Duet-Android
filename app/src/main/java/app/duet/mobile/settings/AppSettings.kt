@@ -88,6 +88,13 @@ internal enum class EqPreset(val label: String, val bandsDb: List<Float>) {
 internal val COVER_CACHE_LIMITS_MB = listOf(30, 60, 100)
 internal val SOFT_TRANSITION_OPTIONS_SEC = listOf(0, 2, 4, 6, 8)
 internal val PLAYBACK_SPEED_OPTIONS = listOf(0.75f, 0.85f, 1.0f, 1.25f, 1.5f)
+internal val MIN_LOCAL_DURATION_OPTIONS_SEC = listOf(0, 15, 30)
+
+internal fun effectiveOfflineMode(
+    manualOffline: Boolean,
+    autoOfflineOnNoNetwork: Boolean,
+    isOnline: Boolean
+): Boolean = manualOffline || (autoOfflineOnNoNetwork && !isOnline)
 
 internal fun coverCacheLimitHint(limitMb: Int): String = when (limitMb) {
     30 -> "Примерно до 1 000 обложек · старые удаляются сами"
@@ -123,7 +130,13 @@ internal data class AppSettings(
     val playbackSpeed: Float = 1.0f,
     val skipSilence: Boolean = false,
     val pauseOnDisconnect: Boolean = true,
-    val autoRescueUnavailable: Boolean = false
+    val autoRescueUnavailable: Boolean = false,
+    // Offline & Local music section
+    val offlineMode: Boolean = false,
+    val autoOfflineOnNoNetwork: Boolean = false,
+    val downloadWifiOnly: Boolean = true,
+    val preferDownloadedAudio: Boolean = true,
+    val minLocalDurationSec: Int = 15
 )
 
 private val RU_LOCALE: Locale = Locale.forLanguageTag("ru")
@@ -224,6 +237,12 @@ internal object AppSettingsStore {
     private val KEY_PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
     private val KEY_AUTO_RESCUE_UNAVAILABLE = booleanPreferencesKey("auto_rescue_unavailable")
 
+    private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
+    private val KEY_AUTO_OFFLINE_NO_NET = booleanPreferencesKey("auto_offline_no_network")
+    private val KEY_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
+    private val KEY_PREFER_DOWNLOADED = booleanPreferencesKey("prefer_downloaded_audio")
+    private val KEY_MIN_LOCAL_DURATION_SEC = intPreferencesKey("min_local_duration_sec")
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var dataStore: DataStore<Preferences>? = null
     private var appContext: Context? = null
@@ -284,7 +303,13 @@ internal object AppSettingsStore {
                             ?.takeIf { it in PLAYBACK_SPEED_OPTIONS } ?: 1.0f,
                         skipSilence = prefs[KEY_SKIP_SILENCE] ?: false,
                         pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true,
-                        autoRescueUnavailable = prefs[KEY_AUTO_RESCUE_UNAVAILABLE] ?: false
+                        autoRescueUnavailable = prefs[KEY_AUTO_RESCUE_UNAVAILABLE] ?: false,
+                        offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
+                        autoOfflineOnNoNetwork = prefs[KEY_AUTO_OFFLINE_NO_NET] ?: false,
+                        downloadWifiOnly = prefs[KEY_DOWNLOAD_WIFI_ONLY] ?: true,
+                        preferDownloadedAudio = prefs[KEY_PREFER_DOWNLOADED] ?: true,
+                        minLocalDurationSec = prefs[KEY_MIN_LOCAL_DURATION_SEC]
+                            ?.takeIf { it in MIN_LOCAL_DURATION_OPTIONS_SEC } ?: 15
                     )
                     _state.value = parsed
                     _loaded.value = true
@@ -367,6 +392,15 @@ internal object AppSettingsStore {
     fun setSkipSilence(enabled: Boolean) = update { it[KEY_SKIP_SILENCE] = enabled }
     fun setPauseOnDisconnect(enabled: Boolean) = update { it[KEY_PAUSE_ON_DISCONNECT] = enabled }
     fun setAutoRescueUnavailable(enabled: Boolean) = update { it[KEY_AUTO_RESCUE_UNAVAILABLE] = enabled }
+
+    fun setOfflineMode(enabled: Boolean) = update { it[KEY_OFFLINE_MODE] = enabled }
+    fun setAutoOfflineOnNoNetwork(enabled: Boolean) = update { it[KEY_AUTO_OFFLINE_NO_NET] = enabled }
+    fun setDownloadWifiOnly(enabled: Boolean) = update { it[KEY_DOWNLOAD_WIFI_ONLY] = enabled }
+    fun setPreferDownloadedAudio(enabled: Boolean) = update { it[KEY_PREFER_DOWNLOADED] = enabled }
+    fun setMinLocalDurationSec(seconds: Int) {
+        val normalized = if (seconds in MIN_LOCAL_DURATION_OPTIONS_SEC) seconds else 15
+        update { it[KEY_MIN_LOCAL_DURATION_SEC] = normalized }
+    }
 
     fun resetAppSection() = update { prefs ->
         prefs.remove(KEY_NOTIFICATION_TAP)

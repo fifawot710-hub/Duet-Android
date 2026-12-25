@@ -96,6 +96,7 @@ internal fun SignInPage(signIn: SignIn, close: () -> Unit) {
                 Source.VK -> if (vkSignedIn(url)) {
                     getAuthCookies()?.let { settle(SignedIn.Cookies(it)) }
                 }
+                Source.LOCAL -> Unit
             }
             Unit
         }

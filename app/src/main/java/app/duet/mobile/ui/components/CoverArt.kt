@@ -75,7 +75,11 @@ internal fun CoverArt(
                         .padding(horizontal = if (isLarge) 8.dp else 4.dp, vertical = if (isLarge) 3.dp else 1.dp)
                 ) {
                     Text(
-                        if (source == Source.VK) "VK" else "Я",
+                        when (source) {
+                            Source.VK -> "VK"
+                            Source.YANDEX -> "Я"
+                            Source.LOCAL -> "♫"
+                        },
                         color = source.tint,
                         fontWeight = FontWeight.Bold,
                         fontSize = if (isLarge) 12.sp else 9.sp,
@@ -87,6 +91,7 @@ internal fun CoverArt(
             val badgeText = when (source) {
                 Source.VK -> "VK"
                 Source.YANDEX -> "Я"
+                Source.LOCAL -> "♫"
                 null -> "♪"
             }
             Text(

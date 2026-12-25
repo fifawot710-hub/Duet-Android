@@ -4,6 +4,7 @@ import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.database.PlayHistoryRow
 import app.duet.mobile.queue.fullId
+import app.duet.mobile.queue.localId
 import app.duet.mobile.queue.vkId
 
 internal const val HISTORY_MIN_LISTEN_MS = 30_000L
@@ -135,6 +136,7 @@ internal class HistoryTracker(
             if (mediaId.isNullOrBlank()) return null
             val (service, nativeId) = fullId(mediaId)?.let { Source.YANDEX to it }
                 ?: vkId(mediaId)?.let { Source.VK to it }
+                ?: localId(mediaId)?.let { Source.LOCAL to it }
                 ?: return null
             return TrackedPlayback(
                 mediaKey = mediaId,
@@ -173,12 +175,16 @@ internal data class HistoryStats(
     val totalMinutes: Int = 0,
     val yandexPlays: Int = 0,
     val vkPlays: Int = 0,
+    val localPlays: Int = 0,
     val rescuedCount: Int = 0,
     val topTracks: List<TopTrackStat> = emptyList(),
     val topArtists: List<TopArtistStat> = emptyList()
 ) {
     val yandexShare: Float
-        get() = if (totalPlays <= 0) 0.5f else yandexPlays.toFloat() / totalPlays.toFloat()
+        get() {
+            val online = yandexPlays + vkPlays
+            return if (online <= 0) 0.5f else yandexPlays.toFloat() / online.toFloat()
+        }
 }
 
 internal fun PlayHistoryRow.toTrackOrNull(): Track? {
@@ -207,6 +213,7 @@ internal fun computeHistoryStats(
     var totalMs = 0L
     var yaPlays = 0
     var vkPlays = 0
+    var localPlays = 0
     var rescued = 0
 
     class TrackAcc(var latest: PlayHistoryRow, var plays: Int = 0, var ms: Long = 0L)
@@ -220,6 +227,7 @@ internal fun computeHistoryStats(
         when (row.service) {
             Source.YANDEX.name -> yaPlays++
             Source.VK.name -> vkPlays++
+            Source.LOCAL.name -> localPlays++
         }
         if (!row.rescuedFrom.isNullOrBlank()) rescued++
 
@@ -256,6 +264,7 @@ internal fun computeHistoryStats(
         totalMinutes = (totalMs / 60_000L).toInt(),
         yandexPlays = yaPlays,
         vkPlays = vkPlays,
+        localPlays = localPlays,
         rescuedCount = rescued,
         topTracks = topTracks,
         topArtists = topArtists

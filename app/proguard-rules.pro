@@ -6,6 +6,7 @@
 # Entry points declared in AndroidManifest.xml
 -keep class app.duet.mobile.MainActivity { *; }
 -keep class app.duet.mobile.PlaybackService { *; }
+-keep class app.duet.mobile.downloads.DownloadService { *; }
 
 # Room database & generated DAO/Database implementations
 -keep class * extends androidx.room.RoomDatabase

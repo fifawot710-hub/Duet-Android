@@ -14,7 +14,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.Allocator
+import app.duet.mobile.downloads.DownloadManager
 import app.duet.mobile.queue.AudioFormat
+import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.vkId
 import java.io.IOException
 import kotlinx.coroutines.*
@@ -30,8 +32,10 @@ internal class FormatAwareFactory(
 ) : MediaSource.Factory by regular {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val config = mediaItem.localConfiguration
-        if (config == null || config.uri.scheme != "duet" || vkId(mediaItem.mediaId) == null ||
-            config.mimeType != null) return regular.createMediaSource(mediaItem)
+        if (config == null || config.uri.scheme != "duet") return regular.createMediaSource(mediaItem)
+        val isVkDeferred = vkId(mediaItem.mediaId) != null && config.mimeType == null
+        val isDownloadedYandex = fullId(mediaItem.mediaId) != null && DownloadManager.isMediaDownloaded(mediaItem.mediaId)
+        if (!isVkDeferred && !isDownloadedYandex) return regular.createMediaSource(mediaItem)
         return DeferredStream(mediaItem, transport, catalog)
     }
 }
@@ -54,8 +58,12 @@ private class DeferredStream(
         loading = CoroutineScope(dispatcher).launch {
             try {
                 val url = withContext(Dispatchers.IO) { catalog.onOpen("duet://${item.mediaId}") }
-                val mime = if (streamFormat(url) == AudioFormat.HLS) MimeTypes.APPLICATION_M3U8
-                    else MimeTypes.AUDIO_MPEG
+                val isLocalUri = url.startsWith("content://") || url.startsWith("file://")
+                val mime = when {
+                    isLocalUri -> null
+                    streamFormat(url) == AudioFormat.HLS -> MimeTypes.APPLICATION_M3U8
+                    else -> MimeTypes.AUDIO_MPEG
+                }
                 // Keep the permanent key in the timeline, never a temporary playback URL.
                 val resolver = ResolvingDataSource.Factory(transport) { request ->
                     if (request.uri == item.localConfiguration?.uri) request.withUri(url.toUri())

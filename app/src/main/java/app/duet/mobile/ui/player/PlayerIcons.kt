@@ -476,6 +476,130 @@ internal object PlayerIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(5f, 20f)
+                horizontalLineTo(19f)
+                verticalLineTo(18f)
+                horizontalLineTo(5f)
+                close()
+                moveTo(19f, 9f)
+                horizontalLineTo(15f)
+                verticalLineTo(3f)
+                horizontalLineTo(9f)
+                verticalLineTo(9f)
+                horizontalLineTo(5f)
+                lineTo(12f, 16f)
+                close()
+            }
+        }
+    }
+
+    val DownloadDone: ImageVector by lazy {
+        icon("DownloadDone") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(5f, 18f)
+                horizontalLineTo(19f)
+                verticalLineTo(20f)
+                horizontalLineTo(5f)
+                close()
+                moveTo(9.6f, 15.3f)
+                lineTo(5f, 10.7f)
+                lineTo(7f, 8.8f)
+                lineTo(9.6f, 11.4f)
+                lineTo(17f, 4f)
+                lineTo(19f, 6f)
+                close()
+            }
+        }
+    }
+
+    val PlaylistAdd: ImageVector by lazy {
+        icon("PlaylistAdd") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(14f, 10f)
+                horizontalLineTo(3f)
+                verticalLineTo(12f)
+                horizontalLineTo(14f)
+                close()
+                moveTo(14f, 6f)
+                horizontalLineTo(3f)
+                verticalLineTo(8f)
+                horizontalLineTo(14f)
+                close()
+                moveTo(18f, 14f)
+                verticalLineTo(10f)
+                horizontalLineTo(16f)
+                verticalLineTo(14f)
+                horizontalLineTo(12f)
+                verticalLineTo(16f)
+                horizontalLineTo(16f)
+                verticalLineTo(20f)
+                horizontalLineTo(18f)
+                verticalLineTo(16f)
+                horizontalLineTo(22f)
+                verticalLineTo(14f)
+                close()
+                moveTo(3f, 16f)
+                horizontalLineTo(10f)
+                verticalLineTo(14f)
+                horizontalLineTo(3f)
+                close()
+            }
+        }
+    }
+
+    val CloudOff: ImageVector by lazy {
+        icon("CloudOff") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(2.4f, 3.8f)
+                lineTo(3.8f, 2.4f)
+                lineTo(21.6f, 20.2f)
+                lineTo(20.2f, 21.6f)
+                lineTo(17.7f, 19.1f)
+                horizontalLineTo(6f)
+                curveTo(3.24f, 19.1f, 1f, 16.86f, 1f, 14.1f)
+                curveTo(1f, 11.54f, 2.94f, 9.43f, 5.44f, 9.14f)
+                lineTo(5.7f, 8.6f)
+                lineTo(2.4f, 3.8f)
+                close()
+                moveTo(19.35f, 10.04f)
+                curveTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
+                curveTo(10.52f, 4f, 9.15f, 4.43f, 8f, 5.17f)
+                lineTo(9.45f, 6.62f)
+                curveTo(10.22f, 6.23f, 11.08f, 6f, 12f, 6f)
+                curveTo(15.04f, 6f, 17.5f, 8.46f, 17.5f, 11.5f)
+                verticalLineTo(12f)
+                horizontalLineTo(19f)
+                curveTo(20.66f, 12f, 22f, 13.34f, 22f, 15f)
+                curveTo(22f, 16.13f, 21.37f, 17.11f, 20.44f, 17.62f)
+                lineTo(21.9f, 19.08f)
+                curveTo(23.19f, 18.17f, 24f, 16.68f, 24f, 15f)
+                curveTo(24f, 12.36f, 21.95f, 10.22f, 19.35f, 10.04f)
+                close()
+            }
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10f, 4f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 4f, 2f, 4.9f, 2f, 6f)
+                verticalLineTo(18f)
+                curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f)
+                horizontalLineTo(20f)
+                curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f)
+                verticalLineTo(8f)
+                curveTo(22f, 6.9f, 21.1f, 6f, 20f, 6f)
+                horizontalLineTo(12f)
+                close()
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

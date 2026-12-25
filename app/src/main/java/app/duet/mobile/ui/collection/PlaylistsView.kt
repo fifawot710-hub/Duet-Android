@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.collection
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -7,7 +8,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +28,7 @@ import app.duet.mobile.core.Source
 import app.duet.mobile.sync.PlaylistsState
 import app.duet.mobile.ui.components.CoverArt
 import app.duet.mobile.ui.theme.gold
+import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.rounded
 import app.duet.mobile.ui.theme.sky
@@ -35,13 +41,21 @@ internal fun ColumnScope.PlaylistsView(
     filter: Source?,
     onFilter: (Source?) -> Unit,
     connected: Set<Source>,
+    offlineActive: Boolean,
     onOpenAccounts: () -> Unit,
-    onOpenPlaylist: (PlaylistItem) -> Unit
+    onOpenPlaylist: (PlaylistItem) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit,
+    onDeletePlaylist: (String) -> Unit
 ) {
     val visible = remember(state.items, filter) {
         if (filter == null) state.items else state.items.filter { it.source == filter }
     }
     val counts = remember(state.items) { state.items.groupingBy { it.source }.eachCount() }
+
+    var createOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<PlaylistItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<PlaylistItem?>(null) }
 
     if (state.loading) {
         LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 4.dp).height(2.dp))
@@ -51,17 +65,41 @@ internal fun ColumnScope.PlaylistsView(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        listOf(null, Source.YANDEX, Source.VK).forEach { s ->
+        listOf(null, Source.LOCAL, Source.YANDEX, Source.VK).forEach { s ->
             val count = if (s == null) state.items.size else counts[s] ?: 0
             val color = s?.tint ?: sky
+            val label = when (s) {
+                null -> "Все"
+                Source.LOCAL -> "Дуэт"
+                else -> s.label
+            }
             FilterChip(
                 selected = s == filter,
                 onClick = { onFilter(s) },
-                label = { Text((s?.label ?: "Все") + "  " + count, color = if (filter == s) paper else color) },
+                label = { Text("$label  $count", color = if (filter == s) paper else color) },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = color)
             )
         }
+    }
+
+    OutlinedButton(
+        onClick = { createOpen = true },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .heightIn(min = 44.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = mint.copy(alpha = 0.12f),
+            contentColor = mint
+        ),
+        border = BorderStroke(1.dp, mint.copy(alpha = 0.35f)),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Icon(Icons.Default.Add, contentDescription = null, tint = mint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Создать свой плейлист", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 
     state.warnings.forEach { (service, msg) ->
@@ -70,15 +108,15 @@ internal fun ColumnScope.PlaylistsView(
         }
     }
 
-    if (connected.isEmpty()) {
+    if (connected.isEmpty() && state.items.isEmpty() && !offlineActive) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 16.dp),
+                .padding(top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Подключите Яндекс или VK в «Настройках → Аккаунты», чтобы увидеть свои плейлисты.",
+                "Создайте свой плейлист для локальных и смешанных треков, или подключите Яндекс / VK в «Настройках → Аккаунты».",
                 color = sub,
                 fontSize = 14.sp
             )
@@ -89,16 +127,14 @@ internal fun ColumnScope.PlaylistsView(
                 Text("Подключить аккаунты", color = sky)
             }
         }
-        return
-    }
-
-    if (!state.loading && visible.isEmpty()) {
+    } else if (!state.loading && visible.isEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(
-                "Плейлистов пока нет. Потяните вниз или нажмите «Обновить».",
+                if (offlineActive) "Своих плейлистов пока нет. Создайте плейлист и добавляйте туда локальные или скачанные треки."
+                else "Плейлистов пока нет. Создайте свой или потяните вниз, чтобы обновить.",
                 color = sub,
                 fontSize = 14.sp,
-                modifier = Modifier.padding(top = 16.dp)
+                modifier = Modifier.padding(top = 12.dp)
             )
         }
     } else {
@@ -108,6 +144,7 @@ internal fun ColumnScope.PlaylistsView(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             items(visible, key = { it.key }) { pl ->
+                var menuOpen by remember(pl.key) { mutableStateOf(false) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -133,9 +170,9 @@ internal fun ColumnScope.PlaylistsView(
                             overflow = TextOverflow.Ellipsis
                         )
                         val meta = buildList {
-                            add(pl.source.label)
-                            if (pl.trackCount > 0) add(trackCountLabel(pl.trackCount))
-                            pl.subtitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            add(if (pl.isLocalDuetPlaylist) "Плейлист Дуэта" else pl.source.label)
+                            if (pl.trackCount > 0 || pl.isLocalDuetPlaylist) add(trackCountLabel(pl.trackCount))
+                            if (!pl.isLocalDuetPlaylist) pl.subtitle?.takeIf { it.isNotBlank() }?.let { add(it) }
                         }.joinToString(" · ")
                         Text(
                             text = meta,
@@ -145,9 +182,72 @@ internal fun ColumnScope.PlaylistsView(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (pl.isLocalDuetPlaylist) {
+                        Box {
+                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Default.MoreVert, "Действия с плейлистом", tint = sub)
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Переименовать") },
+                                    onClick = { menuOpen = false; renameTarget = pl }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Удалить плейлист") },
+                                    onClick = { menuOpen = false; deleteTarget = pl }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (createOpen) {
+        PlaylistNameDialog(
+            title = "Новый плейлист Дуэта",
+            confirmLabel = "Создать",
+            onDismiss = { createOpen = false },
+            onConfirm = { name ->
+                createOpen = false
+                onCreatePlaylist(name)
+            }
+        )
+    }
+
+    renameTarget?.let { pl ->
+        PlaylistNameDialog(
+            title = "Переименовать плейлист",
+            initialName = pl.title,
+            confirmLabel = "Сохранить",
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                renameTarget = null
+                onRenamePlaylist(pl.id, newName)
+            }
+        )
+    }
+
+    deleteTarget?.let { pl ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Удалить «${pl.title}»?") },
+            text = { Text("Удалится только сам список. Файлы на телефоне и избранное в сервисах останутся на месте.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        onDeletePlaylist(pl.id)
+                    }
+                ) {
+                    Text("Удалить", color = Color(0xFFFF7A90))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Отмена") }
+            }
+        )
     }
 }
 

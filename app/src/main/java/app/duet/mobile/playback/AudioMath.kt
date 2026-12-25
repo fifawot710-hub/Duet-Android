@@ -36,6 +36,7 @@ internal fun computeNormalizationGainDb(
             minOf(desired, headroom)
         }
         Source.VK -> (targetLufs - DEFAULT_ASSUMED_LUFS) + vkBalanceDb.coerceIn(-6f, 6f)
+        Source.LOCAL -> 0f
         null -> 0f
     }
     val maxAllowed = if (allowBoost) MAX_NORM_BOOST_DB else 0f

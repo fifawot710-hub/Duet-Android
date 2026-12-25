@@ -3,7 +3,8 @@ package app.duet.mobile.lyrics
 internal enum class LyricsSource(val label: String) {
     YANDEX("Яндекс Музыка"),
     VK("VK Музыка"),
-    LRCLIB("LRCLIB")
+    LRCLIB("LRCLIB"),
+    LOCAL("Файл .lrc")
 }
 
 internal data class LyricLine(

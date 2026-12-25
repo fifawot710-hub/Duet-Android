@@ -26,7 +26,7 @@ internal data class PersistedQueueItem(
         key = key,
         title = title,
         artist = artist,
-        format = if (service == Source.VK) AudioFormat.AUTO else AudioFormat.MP3,
+        format = if (service == Source.YANDEX) AudioFormat.MP3 else AudioFormat.AUTO,
         durationMs = durationMs.coerceAtLeast(0L),
         coverUrl = coverUrl
     )
@@ -56,6 +56,7 @@ internal data class QueueSnapshot(
     fun ownerFor(service: Source): String? = when (service) {
         Source.YANDEX -> yandexOwner
         Source.VK -> vkOwner
+        Source.LOCAL -> null
     }
 }
 

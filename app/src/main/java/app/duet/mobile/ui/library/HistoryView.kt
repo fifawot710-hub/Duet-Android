@@ -25,13 +25,19 @@ import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.clock
 import app.duet.mobile.database.PlayHistoryRow
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DONE
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_DOWNLOADING
+import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
+import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.playback.HistoryPeriod
 import app.duet.mobile.playback.computeHistoryStats
 import app.duet.mobile.playback.toTrackOrNull
+import app.duet.mobile.queue.isDirectlyPlayable
 import app.duet.mobile.ui.components.CoverArt
 import app.duet.mobile.ui.player.isTrackActive
 import app.duet.mobile.ui.theme.blue
 import app.duet.mobile.ui.theme.gold
+import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.rounded
@@ -53,13 +59,18 @@ internal fun HistoryView(
     rows: List<PlayHistoryRow>,
     historyEnabled: Boolean,
     connected: Set<Source>,
+    offlineActive: Boolean,
+    downloads: DownloadsSnapshot,
     activeMediaId: String?,
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToEnd: (Track) -> Unit,
-    onStartTrackWave: (Track) -> Unit
+    onStartTrackWave: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onRemoveDownload: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit
 ) {
     val context = LocalContext.current
     var period by rememberSaveable { mutableStateOf(HistoryPeriod.MONTH) }
@@ -68,6 +79,7 @@ internal fun HistoryView(
     val stats = remember(rows, period, nowMs) { computeHistoryStats(rows, period, nowMs) }
     val recentRows = remember(rows) { rows.take(200) }
     val recentTracks = remember(recentRows) { recentRows.mapNotNull { it.toTrackOrNull() } }
+    val offlineReadyKeys = downloads.doneTrackKeys
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -171,6 +183,21 @@ internal fun HistoryView(
                                             .background(blue)
                                     )
                                 }
+                                if (stats.localPlays > 0) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxHeight()
+                                            .weight(stats.localPlays.toFloat())
+                                            .background(mint)
+                                    )
+                                }
+                            }
+                            if (stats.localPlays > 0) {
+                                Text(
+                                    text = "Локальные файлы: ${stats.localPlays}",
+                                    color = mint,
+                                    fontSize = 11.sp
+                                )
                             }
                             if (stats.rescuedCount > 0) {
                                 Text(
@@ -204,7 +231,8 @@ internal fun HistoryView(
                             if (stats.topTracks.isNotEmpty()) {
                                 Text("Топ треков", color = sub, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                 stats.topTracks.forEachIndexed { idx, item ->
-                                    val playable = item.track.source in connected
+                                    val playable = item.track.isDirectlyPlayable(connected, offlineReadyKeys) &&
+                                        (!offlineActive || item.track.source == Source.LOCAL || item.track.key in offlineReadyKeys)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -212,7 +240,10 @@ internal fun HistoryView(
                                             .then(
                                                 if (playable) Modifier.clickable {
                                                     val playableTop = stats.topTracks.map { it.track }
-                                                        .filter { it.source in connected }
+                                                        .filter {
+                                                            it.isDirectlyPlayable(connected, offlineReadyKeys) &&
+                                                                (!offlineActive || it.source == Source.LOCAL || it.key in offlineReadyKeys)
+                                                        }
                                                     val start = playableTop.indexOfFirst { it.key == item.track.key }
                                                         .coerceAtLeast(0)
                                                     onPlayTracks(playableTop, start)
@@ -328,7 +359,14 @@ internal fun HistoryView(
         } else {
             itemsIndexed(recentRows, key = { _, r -> "h:${r.id}" }) { _, row ->
                 val track = row.toTrackOrNull() ?: return@itemsIndexed
-                val canPlay = track.source in connected
+                val dlRow = downloads.byTrackKey[track.key]
+                val isDownloaded = dlRow?.status == DOWNLOAD_STATUS_DONE
+                val isDownloading = dlRow?.status == DOWNLOAD_STATUS_DOWNLOADING || dlRow?.status == DOWNLOAD_STATUS_QUEUED
+                val canPlay = if (offlineActive) {
+                    track.source == Source.LOCAL || isDownloaded
+                } else {
+                    track.isDirectlyPlayable(connected, offlineReadyKeys)
+                }
                 val isCurrent = isTrackActive(track, activeMediaId)
                 var menuOpen by remember(row.id) { mutableStateOf(false) }
 
@@ -342,7 +380,10 @@ internal fun HistoryView(
                                 if (isCurrent) {
                                     onTogglePlayPause()
                                 } else {
-                                    val playable = recentTracks.filter { it.source in connected }.distinctBy { it.key }
+                                    val playable = recentTracks.filter {
+                                        if (offlineActive) it.source == Source.LOCAL || it.key in offlineReadyKeys
+                                        else it.isDirectlyPlayable(connected, offlineReadyKeys)
+                                    }.distinctBy { it.key }
                                     val start = playable.indexOfFirst { it.key == track.key }.coerceAtLeast(0)
                                     onPlayTracks(playable, start)
                                 }
@@ -352,7 +393,7 @@ internal fun HistoryView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CoverArt(
-                        coverUrl = track.coverUrl,
+                        coverUrl = dlRow?.coverLocalPath?.takeIf { it.isNotBlank() } ?: track.coverUrl,
                         source = track.source,
                         size = 44.dp,
                         cornerRadius = 10.dp,
@@ -408,20 +449,39 @@ internal fun HistoryView(
                                     text = { Text("Добавить в конец очереди") },
                                     onClick = { menuOpen = false; onAddToEnd(track) }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Волна по треку") },
-                                    onClick = { menuOpen = false; onStartTrackWave(track) }
-                                )
+                                if (!offlineActive && (track.source in connected || (track.source == Source.LOCAL && connected.isNotEmpty()))) {
+                                    DropdownMenuItem(
+                                        text = { Text("Волна по треку") },
+                                        onClick = { menuOpen = false; onStartTrackWave(track) }
+                                    )
+                                }
                             }
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (track.source == Source.YANDEX) "Открыть в Яндекс Музыке"
-                                        else "Открыть в VK"
-                                    )
-                                },
-                                onClick = { menuOpen = false; context.openTrack(track) }
+                                text = { Text("Добавить в плейлист…") },
+                                onClick = { menuOpen = false; onAddToPlaylist(track) }
                             )
+                            if (track.source.isOnlineService) {
+                                if (isDownloaded || isDownloading) {
+                                    DropdownMenuItem(
+                                        text = { Text("Удалить из загрузок") },
+                                        onClick = { menuOpen = false; onRemoveDownload(track) }
+                                    )
+                                } else if (!offlineActive && track.source in connected) {
+                                    DropdownMenuItem(
+                                        text = { Text("Скачать оффлайн") },
+                                        onClick = { menuOpen = false; onDownloadTrack(track) }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (track.source == Source.YANDEX) "Открыть в Яндекс Музыке"
+                                            else "Открыть в VK"
+                                        )
+                                    },
+                                    onClick = { menuOpen = false; context.openTrack(track) }
+                                )
+                            }
                         }
                     }
                 }

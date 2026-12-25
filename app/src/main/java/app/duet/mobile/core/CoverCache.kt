@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.core.net.toUri
+import app.duet.mobile.local.LOCAL_ART_PREFIX
+import app.duet.mobile.local.LocalAudioManager
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -57,22 +60,53 @@ internal object CoverCache {
     fun peek(url: String?): Bitmap? = url?.let { memory.get(it) }
 
     suspend fun load(context: Context, url: String?): Bitmap? {
-        val clean = url?.takeIf { it.startsWith("https://") } ?: return null
+        val clean = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         memory.get(clean)?.let { return it }
         return withContext(Dispatchers.IO) {
             memory.get(clean)?.let { return@withContext it }
-            val dir = File(context.applicationContext.cacheDir, "covers")
-            val file = File(dir, hashKey(clean))
-            readDisk(file)?.let { bmp ->
-                memory.put(clean, bmp)
-                return@withContext bmp
+            when {
+                clean.startsWith("file://") -> {
+                    val path = runCatching { clean.toUri().path }.getOrNull() ?: return@withContext null
+                    val bmp = readLocalImage(File(path)) ?: return@withContext null
+                    memory.put(clean, bmp)
+                    bmp
+                }
+                clean.startsWith(LOCAL_ART_PREFIX) -> {
+                    val dir = File(context.applicationContext.cacheDir, "covers")
+                    val file = File(dir, hashKey(clean))
+                    readDisk(file)?.let { bmp ->
+                        memory.put(clean, bmp)
+                        return@withContext bmp
+                    }
+                    val audioUri = clean.removePrefix(LOCAL_ART_PREFIX)
+                    val bytes = LocalAudioManager.readEmbeddedArtBytes(context, audioUri) ?: return@withContext null
+                    val bmp = decodeBounded(bytes) ?: return@withContext null
+                    memory.put(clean, bmp)
+                    writeDisk(dir, file, bytes)
+                    bmp
+                }
+                clean.startsWith("https://") -> {
+                    val dir = File(context.applicationContext.cacheDir, "covers")
+                    val file = File(dir, hashKey(clean))
+                    readDisk(file)?.let { bmp ->
+                        memory.put(clean, bmp)
+                        return@withContext bmp
+                    }
+                    val bytes = download(clean) ?: return@withContext null
+                    val bmp = decodeBounded(bytes) ?: return@withContext null
+                    memory.put(clean, bmp)
+                    writeDisk(dir, file, bytes)
+                    bmp
+                }
+                else -> null
             }
-            val bytes = download(clean) ?: return@withContext null
-            val bmp = decodeBounded(bytes) ?: return@withContext null
-            memory.put(clean, bmp)
-            writeDisk(dir, file, bytes)
-            bmp
         }
+    }
+
+    private fun readLocalImage(file: File): Bitmap? {
+        if (!file.isFile) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        return decodeBounded(bytes)
     }
 
     internal fun hashKey(url: String): String {

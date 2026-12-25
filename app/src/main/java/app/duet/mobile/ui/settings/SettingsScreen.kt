@@ -49,6 +49,8 @@ import app.duet.mobile.diagnostics.BugReportSnapshot
 import app.duet.mobile.diagnostics.DiagnosticsLog
 import app.duet.mobile.diagnostics.buildBugReportText
 import app.duet.mobile.diagnostics.formatEventTime
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.playback.EQ_BAND_LABELS
 import app.duet.mobile.settings.AppSettings
 import app.duet.mobile.settings.AppSettingsStore
@@ -92,6 +94,7 @@ internal enum class SettingsSection(val title: String) {
     APPEARANCE("Оформление"),
     APP("Приложение"),
     PLAYBACK("Воспроизведение"),
+    OFFLINE("Загрузки и оффлайн"),
     DIAGNOSTICS("Диагностика")
 }
 
@@ -153,6 +156,7 @@ internal fun SettingsScreen(
     when (section) {
         null -> SettingsHome(
             connected = connected,
+            offlineActive = appSettings.offlineMode,
             diagnosticsUnlocked = appSettings.diagnosticsUnlocked,
             onSelect = onSelectSection
         )
@@ -206,6 +210,15 @@ internal fun SettingsScreen(
                 onShowToast = onShowToast
             )
         }
+        SettingsSection.OFFLINE -> SettingsSubPage(
+            title = section.title,
+            onBack = { onSelectSection(null) }
+        ) {
+            OfflineSettingsContent(
+                settings = appSettings,
+                onShowToast = onShowToast
+            )
+        }
         SettingsSection.DIAGNOSTICS -> SettingsSubPage(
             title = section.title,
             onBack = { onSelectSection(null) }
@@ -213,6 +226,7 @@ internal fun SettingsScreen(
             DiagnosticsSettingsContent(
                 settings = appSettings,
                 library = library,
+                duetPlaylistCount = playlistsState.items.count { it.isLocalDuetPlaylist },
                 connected = connected,
                 queueTrackCount = queueTrackCount,
                 onPlaySamples = onPlaySamples,
@@ -230,9 +244,18 @@ internal fun SettingsScreen(
 @Composable
 private fun SettingsHome(
     connected: Set<Source>,
+    offlineActive: Boolean,
     diagnosticsUnlocked: Boolean,
     onSelect: (SettingsSection) -> Unit
 ) {
+    val downloads by DownloadManager.state.collectAsStateWithLifecycle()
+    val localState by LocalAudioManager.state.collectAsStateWithLifecycle()
+    val offlineSummary = buildList {
+        if (offlineActive) add("Оффлайн включён")
+        if (downloads.doneCount > 0) add("Скачано: ${downloads.doneCount} (${formatBytes(downloads.totalBytes)})")
+        if (localState.folders.isNotEmpty()) add("Папок: ${localState.folders.size}")
+    }.joinToString(" · ").ifEmpty { "Оффлайн-режим, Music/Duet и локальные папки" }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -271,6 +294,12 @@ private fun SettingsHome(
             title = SettingsSection.PLAYBACK.title,
             subtitle = "Эквалайзер, выравнивание, переход, скорость",
             onClick = { onSelect(SettingsSection.PLAYBACK) }
+        )
+        SettingsMenuCard(
+            icon = PlayerIcons.Download,
+            title = SettingsSection.OFFLINE.title,
+            subtitle = offlineSummary,
+            onClick = { onSelect(SettingsSection.OFFLINE) }
         )
         if (diagnosticsUnlocked) {
             SettingsMenuCard(
@@ -444,7 +473,7 @@ private fun AccountsSettingsContent(
         }
     }
 
-    Source.entries.forEach { service ->
+    Source.ONLINE_SERVICES.forEach { service ->
         val connection = connections.first { it.service == service }
         val tint = service.tint
         val isServiceSyncing = library?.syncingServices?.contains(service) == true
@@ -524,6 +553,7 @@ private fun AccountsSettingsContent(
                         null -> "Проверка подписки Яндекс Плюс…"
                     }
                     Source.VK -> "Полные треки VK Музыки"
+                    Source.LOCAL -> "Локальные файлы телефона"
                 }
                 val subLineColor = when {
                     service == Source.YANDEX && connection.account?.hasPlus == false -> gold
@@ -1816,6 +1846,7 @@ private fun PlaybackSettingsContent(
 private fun DiagnosticsSettingsContent(
     settings: AppSettings,
     library: Library?,
+    duetPlaylistCount: Int,
     connected: Set<Source>,
     queueTrackCount: Int,
     onPlaySamples: () -> Unit,
@@ -1827,6 +1858,8 @@ private fun DiagnosticsSettingsContent(
     val events by DiagnosticsLog.events.collectAsStateWithLifecycle()
     val uncensor by Sources.uncensorStatus.collectAsStateWithLifecycle()
     val vkDislikedCount by Sources.vkDislikedCount.collectAsStateWithLifecycle()
+    val downloads by DownloadManager.state.collectAsStateWithLifecycle()
+    val localState by LocalAudioManager.state.collectAsStateWithLifecycle()
     var coverBytes by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
@@ -1879,6 +1912,9 @@ private fun DiagnosticsSettingsContent(
             value = "${if (uncensor.enabled) "Вкл" else "Выкл"} · ${trackCountLabel(uncensor.trackCount)}"
         )
         DiagRow("Кэш обложек", "${formatBytes(coverBytes)} из ${settings.coverCacheLimitMb} МБ")
+        DiagRow("Скачано (Music/Duet)", "${trackCountLabel(downloads.doneCount)} · ${formatBytes(downloads.totalBytes)}")
+        DiagRow("Локальные файлы", "${trackCountLabel(localState.tracks.size)} (${localState.folders.size} папок)")
+        DiagRow("Свои плейлисты Дуэта", "$duetPlaylistCount")
         DiagRow("Скрыто в волне VK", "$vkDislikedCount")
     }
 
@@ -1930,6 +1966,10 @@ private fun DiagnosticsSettingsContent(
                             coverCacheBytes = coverBytes,
                             coverLimitMb = settings.coverCacheLimitMb,
                             vkDislikedCount = vkDislikedCount,
+                            offlineMode = settings.offlineMode,
+                            downloadedCount = downloads.doneCount,
+                            localTrackCount = localState.tracks.size,
+                            duetPlaylistCount = duetPlaylistCount,
                             audio = audio,
                             events = events
                         )

@@ -12,6 +12,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
@@ -19,6 +20,10 @@ import app.duet.mobile.database.LibraryDatabase
 import app.duet.mobile.database.PersistedQueueItem
 import app.duet.mobile.diagnostics.AudioDiagnostics
 import app.duet.mobile.diagnostics.DiagnosticsLog
+import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.local.LOCAL_ART_PREFIX
+import app.duet.mobile.local.LocalAudioManager
+import app.duet.mobile.lyrics.LyricsRepository
 import app.duet.mobile.playback.AudioEffectsController
 import app.duet.mobile.playback.HistoryTracker
 import app.duet.mobile.playback.PlaybackCommands
@@ -91,6 +96,10 @@ class PlaybackService : MediaSessionService() {
         // The process may start here, without the screens: the sessions have to be attached either way.
         Sources.init(applicationContext)
         AppSettingsStore.init(applicationContext)
+        NetworkMonitor.init(applicationContext)
+        DownloadManager.init(applicationContext)
+        LocalAudioManager.init(applicationContext)
+        LyricsRepository.init(applicationContext)
         val (mediaSources, streamCatalog) = audioSourcesWithCatalog(this) { key -> queueMeta[key] }
         catalog = streamCatalog
         val player = ExoPlayer.Builder(this)
@@ -184,7 +193,8 @@ class PlaybackService : MediaSessionService() {
             player = port,
             scope = serviceScope,
             onStorageFailure = { Log.w("DuetQueue", "Queue storage write failed") },
-            onShuffleChanged = { publishSessionExtras() }
+            onShuffleChanged = { publishSessionExtras() },
+            isOfflineAvailable = DownloadManager::isMediaDownloaded
         )
 
         persistenceListener = object : Player.Listener {
@@ -586,7 +596,9 @@ class PlaybackService : MediaSessionService() {
         val nextIndex = nextPrefetchIndex(player.currentMediaItemIndex, player.mediaItemCount, player.repeatMode)
             ?: return
         val nextKey = player.getMediaItemAt(nextIndex).mediaId
-        if (itemService(nextKey) == null) return
+        val nextService = itemService(nextKey)
+        if (nextService == null || nextService == Source.LOCAL) return
+        if (DownloadManager.isMediaDownloaded(nextKey)) return
         prefetchJob = serviceScope.launch(Dispatchers.IO) {
             catalog.prefetch(nextKey)
         }
@@ -624,12 +636,24 @@ class PlaybackService : MediaSessionService() {
 
     private fun startTrackWave(player: Player, seed: Track) {
         waveJob?.cancel()
-        val mode = if (seed.source == Source.YANDEX) WaveMode.YANDEX else WaveMode.VK
         val label = listOf(seed.artist.trim(), seed.title.trim())
             .filter { it.isNotEmpty() }
             .joinToString(" — ")
             .ifEmpty { seed.title }
         waveJob = serviceScope.launch {
+            val resolvedSeed = if (seed.source == Source.LOCAL) {
+                Sources.findTwinInService(seed, Source.YANDEX)
+                    ?: Sources.findTwinInService(seed, Source.VK)
+            } else seed
+            if (resolvedSeed == null) {
+                publishSessionExtras(
+                    overrideWaveLoading = false,
+                    overrideWaveError = "Для локального файла не найден двойник в Яндексе или VK",
+                    overrideWaveSeedLabel = ""
+                )
+                return@launch
+            }
+            val mode = if (resolvedSeed.source == Source.YANDEX) WaveMode.YANDEX else WaveMode.VK
             publishSessionExtras(
                 overrideWaveLoading = true,
                 overrideWaveMode = mode,
@@ -637,7 +661,7 @@ class PlaybackService : MediaSessionService() {
                 overrideWaveSeedLabel = label
             )
             try {
-                val followUp = waveEngine.startTrackWave(seed)
+                val followUp = waveEngine.startTrackWave(resolvedSeed)
                 val seedItem = seed.streamSource().asMediaItem()
                 val followUpItems = followUp.map { it.streamSource().asMediaItem() }
                 val currentId = player.currentMediaItem?.mediaId
@@ -704,7 +728,9 @@ class PlaybackService : MediaSessionService() {
         val artist = mediaItem.mediaMetadata.artist?.toString().orEmpty()
         val metaDur = mediaItem.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
         val dur = player.duration.takeIf { it > 0L } ?: metaDur
-        val cover = mediaItem.mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }
+        val cover = mediaItem.mediaMetadata.artworkUri?.toString()?.takeIf {
+            it.startsWith("https://") || it.startsWith("file://") || it.startsWith(LOCAL_ART_PREFIX)
+        }
         val origin = when {
             waveEngine.status.active && waveEngine.status.seedTrackKey != null -> "TRACK_WAVE"
             waveEngine.status.active -> "WAVE"
