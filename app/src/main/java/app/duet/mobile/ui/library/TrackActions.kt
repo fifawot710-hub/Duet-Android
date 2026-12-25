@@ -19,7 +19,7 @@ internal fun Track.yandexPlayIntent(): Intent? = yandexQuery?.let { query ->
 
 internal fun Context.openTrack(track: Track) {
     if (!track.source.isOnlineService) return
-    val intent = Intent(Intent.ACTION_VIEW,track.playerLink.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, track.playerLink.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
     for (app in track.source.players) {
         try {
             startActivity(intent.setPackage(app))
@@ -30,5 +30,33 @@ internal fun Context.openTrack(track: Track) {
             continue
         }
     }
-    Toast.makeText(this,"Нет приложения для этой ссылки",Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, "Нет приложения для этой ссылки", Toast.LENGTH_SHORT).show()
+}
+
+internal fun Context.shareTrack(track: Track) {
+    val label = listOfNotNull(
+        track.artist.trim().ifEmpty { null },
+        track.title.trim().ifEmpty { null }
+    ).joinToString(" — ").ifEmpty { "Трек из Дуэта" }
+
+    val sendIntent = if (track.source == Source.LOCAL && !track.localUri.isNullOrBlank()) {
+        Intent(Intent.ACTION_SEND).apply {
+            type = "audio/*"
+            putExtra(Intent.EXTRA_STREAM, track.localUri.toUri())
+            putExtra(Intent.EXTRA_TEXT, label)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    } else {
+        val body = if (track.source.isOnlineService) "$label\n${track.playerLink}" else label
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, label)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+    }
+    runCatching {
+        startActivity(Intent.createChooser(sendIntent, "Поделиться треком"))
+    }.onFailure {
+        Toast.makeText(this, "Не удалось открыть меню отправки", Toast.LENGTH_SHORT).show()
+    }
 }

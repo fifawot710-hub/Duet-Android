@@ -5,6 +5,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -13,6 +14,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,14 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +55,7 @@ import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
 import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.ui.components.CoverArt
+import app.duet.mobile.ui.library.shareTrack
 import app.duet.mobile.ui.theme.gold
 import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
@@ -71,10 +82,18 @@ internal fun FullPlayer(
     onDownloadTrack: (Track) -> Unit,
     onRemoveDownload: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
+    onOpenArtist: (Track) -> Unit,
+    onOpenAlbum: (Track) -> Unit,
+    onSaveQueueAsPlaylist: (name: String, tracks: List<Track>) -> Unit,
+    onClearQueue: () -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
+    swipeCoverNext: Boolean = false,
+    swipeCoverPrev: Boolean = false,
     keepScreenOn: Boolean = false
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val window = LocalActivity.current?.window
     DisposableEffect(keepScreenOn, window) {
         if (keepScreenOn && window != null) {
@@ -230,9 +249,56 @@ internal fun FullPlayer(
                 ) {
                     Spacer(Modifier.height(8.dp))
 
-                    // Hero cover art
+                    // Hero cover art with optional independent horizontal swipe gestures
+                    val coverSwipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+                    val coverMaxShiftPx = with(LocalDensity.current) { 96.dp.toPx() }
+                    var coverDragRaw by remember { mutableFloatStateOf(0f) }
+                    var coverDragging by remember { mutableStateOf(false) }
+                    val coverShift by animateFloatAsState(
+                        targetValue = if (coverDragging) coverDragRaw else 0f,
+                        label = "coverSwipeShift"
+                    )
+                    val coverSwipeModifier = if (swipeCoverNext || swipeCoverPrev) {
+                        Modifier.pointerInput(swipeCoverNext, swipeCoverPrev, state.canNext, player) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    coverDragging = true
+                                    coverDragRaw = 0f
+                                },
+                                onDragEnd = {
+                                    val goNext = swipeCoverNext && state.canNext && coverDragRaw <= -coverSwipeThresholdPx
+                                    val goPrev = swipeCoverPrev && coverDragRaw >= coverSwipeThresholdPx
+                                    coverDragging = false
+                                    coverDragRaw = 0f
+                                    if (goNext) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        skipToNext(player)
+                                    } else if (goPrev) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        skipToPrevious(player)
+                                    }
+                                },
+                                onDragCancel = {
+                                    coverDragging = false
+                                    coverDragRaw = 0f
+                                }
+                            ) { change, dragAmount ->
+                                val next = (coverDragRaw + dragAmount).coerceIn(
+                                    if (swipeCoverNext && state.canNext) -coverMaxShiftPx else 0f,
+                                    if (swipeCoverPrev) coverMaxShiftPx else 0f
+                                )
+                                if (next != 0f || coverDragRaw != 0f) {
+                                    change.consume()
+                                    coverDragRaw = next
+                                }
+                            }
+                        }
+                    } else Modifier
+
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(coverSwipeModifier),
                         contentAlignment = Alignment.Center
                     ) {
                         CoverArt(
@@ -245,6 +311,7 @@ internal fun FullPlayer(
                                 .fillMaxWidth(0.86f)
                                 .widthIn(max = 320.dp)
                                 .aspectRatio(1f)
+                                .graphicsLayer { translationX = coverShift }
                         )
                     }
 
@@ -265,7 +332,8 @@ internal fun FullPlayer(
                         )
                     }
 
-                    // Track title & artist
+                    // Track title & tappable artist (opens artist across services)
+                    val currentTrack = state.currentAsTrack()
                     Column(Modifier.fillMaxWidth()) {
                         Text(
                             text = state.currentTitle.ifBlank { "Без названия" },
@@ -283,7 +351,13 @@ internal fun FullPlayer(
                                 color = sky,
                                 fontSize = 15.sp,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (currentTrack != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenArtist(currentTrack) }
+                                        .padding(vertical = 2.dp)
+                                } else Modifier
                             )
                         }
                         state.rescuedFrom?.let { rescued ->
@@ -300,8 +374,7 @@ internal fun FullPlayer(
                         }
                     }
 
-                    // Action row: Dislike/Like (online), Download, Add to playlist, and Track Wave
-                    val currentTrack = state.currentAsTrack()
+                    // Action row: Dislike/Like (online), Download, Add to playlist, Share/Album & Track Wave
                     if (currentTrack != null) {
                         val isOnlineConnected = currentTrack.source.isOnlineService && currentTrack.source in connected && !offlineActive
                         val dlStatus = downloads.byTrackKey[currentTrack.key]?.status
@@ -309,6 +382,7 @@ internal fun FullPlayer(
                         val isDownloading = dlStatus == DOWNLOAD_STATUS_DOWNLOADING || dlStatus == DOWNLOAD_STATUS_QUEUED
                         val liked = isOnlineConnected && isLiked(currentTrack)
                         val busy = currentTrack.key in likeBusy
+                        var extraMenuOpen by remember(currentTrack.key) { mutableStateOf(false) }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -318,21 +392,21 @@ internal fun FullPlayer(
                                 IconButton(
                                     onClick = { onDislike(currentTrack) },
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(44.dp)
                                         .semantics { contentDescription = "Не нравится" }
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.HeartOff,
                                         contentDescription = null,
                                         tint = sub,
-                                        modifier = Modifier.size(25.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 IconButton(
                                     onClick = { onToggleLike(currentTrack) },
                                     enabled = !busy,
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(44.dp)
                                         .semantics {
                                             contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
                                         }
@@ -341,21 +415,21 @@ internal fun FullPlayer(
                                         imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
                                         contentDescription = null,
                                         tint = if (liked) Color(0xFFFF5C8A) else Color(0xFFF6F4FC),
-                                        modifier = Modifier.size(25.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
                             IconButton(
                                 onClick = { onAddToPlaylist(currentTrack) },
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(44.dp)
                                     .semantics { contentDescription = "Добавить в плейлист" }
                             ) {
                                 Icon(
                                     imageVector = PlayerIcons.PlaylistAdd,
                                     contentDescription = null,
                                     tint = Color(0xFFF6F4FC),
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(23.dp)
                                 )
                             }
                             if (currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)) {
@@ -365,14 +439,14 @@ internal fun FullPlayer(
                                         else onDownloadTrack(currentTrack)
                                     },
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(44.dp)
                                         .semantics {
                                             contentDescription = if (isDownloaded) "Удалить из загрузок" else "Скачать оффлайн"
                                         }
                                 ) {
                                     if (isDownloading) {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(19.dp),
                                             strokeWidth = 2.dp,
                                             color = sky
                                         )
@@ -381,40 +455,79 @@ internal fun FullPlayer(
                                             imageVector = if (isDownloaded) PlayerIcons.DownloadDone else PlayerIcons.Download,
                                             contentDescription = null,
                                             tint = if (isDownloaded) mint else Color(0xFFF6F4FC),
-                                            modifier = Modifier.size(23.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 }
                             }
-                            Spacer(Modifier.weight(1f))
-                            if (state.waveActive) {
-                                val waveText = state.waveSeedLabel?.let { "Волна · $it" }
-                                    ?: "Моя волна · ${state.waveMode.label}"
-                                Text(
-                                    text = waveText,
-                                    color = sky,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 120.dp).padding(end = 4.dp)
+                            IconButton(
+                                onClick = { context.shareTrack(currentTrack) },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .semantics { contentDescription = "Поделиться" }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    tint = sub,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
+                            Spacer(Modifier.weight(1f))
                             if (!offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))) {
                                 IconButton(
                                     onClick = { onStartTrackWave(currentTrack) },
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(44.dp)
                                         .semantics { contentDescription = "Волна по треку" }
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.Wave,
                                         contentDescription = null,
                                         tint = sky,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
+                            Box {
+                                IconButton(
+                                    onClick = { extraMenuOpen = true },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(Icons.Default.MoreVert, "Ещё действия", tint = sub, modifier = Modifier.size(21.dp))
+                                }
+                                DropdownMenu(expanded = extraMenuOpen, onDismissRequest = { extraMenuOpen = false }) {
+                                    if (currentTrack.artist.isNotBlank()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Перейти к исполнителю") },
+                                            onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) }
+                                        )
+                                    }
+                                    if (isOnlineConnected) {
+                                        DropdownMenuItem(
+                                            text = { Text("Открыть альбом") },
+                                            onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Поделиться") },
+                                        onClick = { extraMenuOpen = false; context.shareTrack(currentTrack) }
+                                    )
+                                }
+                            }
+                        }
+                        if (state.waveActive) {
+                            val waveText = state.waveSeedLabel?.let { "Волна · $it" }
+                                ?: "Моя волна · ${state.waveMode.label}"
+                            Text(
+                                text = waveText,
+                                color = sky,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                            )
                         }
                     }
 
@@ -650,6 +763,13 @@ internal fun FullPlayer(
                 onStartTrackWave = onStartTrackWave,
                 onAddToPlaylist = onAddToPlaylist,
                 onDownloadTrack = onDownloadTrack,
+                onOpenArtist = onOpenArtist,
+                onOpenAlbum = onOpenAlbum,
+                onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+                onClearQueue = {
+                    queueOpen = false
+                    onClearQueue()
+                },
                 onClose = { queueOpen = false }
             )
         }

@@ -14,6 +14,7 @@ import app.duet.mobile.playback.TrackLoudness
 import app.duet.mobile.security.AccountHint
 import app.duet.mobile.security.AccountHintStore
 import app.duet.mobile.security.Secrets
+import app.duet.mobile.settings.AppSettingsStore
 import app.duet.mobile.sources.Account
 import app.duet.mobile.sources.MusicSource
 import app.duet.mobile.sources.SessionExpiredError
@@ -274,7 +275,8 @@ internal class YandexSource(
 
     override fun streamUrl(nativeId: String): String {
         uncensor?.urlFor(nativeId)?.let { return it }
-        return require().first.streamUrl(nativeId)
+        val targetKbps = AppSettingsStore.state.value.audioQuality.targetKbps
+        return require().first.streamUrl(nativeId, preferredBitrateKbps = targetKbps)
     }
 
     private fun patchLikedCache(track: Track, isLiked: Boolean) {

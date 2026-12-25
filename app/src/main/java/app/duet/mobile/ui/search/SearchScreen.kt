@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +45,8 @@ import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.sync.SearchUiState
 import app.duet.mobile.ui.collection.trackCountLabel
 import app.duet.mobile.ui.components.CoverArt
+import app.duet.mobile.ui.components.SwipeableTrackRow
+import app.duet.mobile.ui.library.shareTrack
 import app.duet.mobile.ui.player.PlayerIcons
 import app.duet.mobile.ui.player.isTrackActive
 import app.duet.mobile.ui.theme.gold
@@ -84,11 +87,16 @@ internal fun SearchScreen(
     onDownloadTrack: (Track) -> Unit,
     onRemoveDownload: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
+    onOpenTrackArtist: (Track) -> Unit,
+    onOpenTrackAlbum: (Track) -> Unit,
+    swipeRightPlayNext: Boolean,
+    swipeLeftAddEnd: Boolean,
     onOpenPlaylist: (PlaylistItem) -> Unit,
     onOpenAlbum: (AlbumItem) -> Unit,
     onOpenArtist: (ArtistItem) -> Unit,
     onOpenAccounts: () -> Unit
 ) {
+    val context = LocalContext.current
     val focus = LocalFocusManager.current
     var category by rememberSaveable { mutableStateOf(SearchCategory.ALL) }
     var serviceFilter by rememberSaveable { mutableStateOf<Source?>(null) }
@@ -287,126 +295,147 @@ internal fun SearchScreen(
                 val busy = track.key in likeBusy
                 var menuOpen by remember(track.key) { mutableStateOf(false) }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(rounded)
-                        .background(if (isCurrent) sky.copy(alpha = 0.14f) else Color.Transparent)
-                        .then(if (playable || isCurrent) Modifier.clickable {
-                            focus.clearFocus()
-                            if (isCurrent) {
-                                onTogglePlayPause()
-                            } else {
-                                val idx = playableTracks.indexOfFirst { it.key == track.key }.coerceAtLeast(0)
-                                onPlayTracks(playableTracks, idx)
-                            }
-                        } else Modifier)
-                        .padding(vertical = 7.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                SwipeableTrackRow(
+                    swipeRightEnabled = swipeRightPlayNext && playable,
+                    swipeLeftEnabled = swipeLeftAddEnd && playable,
+                    onSwipeRight = { onPlayNext(track) },
+                    onSwipeLeft = { onAddToEnd(track) }
                 ) {
-                    CoverArt(
-                        coverUrl = track.coverUrl,
-                        source = track.source,
-                        size = 44.dp,
-                        cornerRadius = 10.dp,
-                        enabled = playable,
-                        showSourceBadge = true
-                    )
-                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        val titlePrefix = when {
-                            isCurrent && isPlaying -> "▶ "
-                            isCurrent -> "⏸ "
-                            else -> ""
-                        }
-                        Text(
-                            text = titlePrefix + track.title,
-                            color = when {
-                                isCurrent -> sky
-                                playable -> Color(0xFFF6F4FC)
-                                else -> sub.copy(alpha = 0.65f)
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val subLine = when {
-                            !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
-                            isCurrent -> listOfNotNull(
-                                if (isPlaying) "Играет" else "На паузе",
-                                track.artist.ifBlank { null }
-                            ).joinToString(" · ")
-                            else -> track.artist
-                        }
-                        Text(
-                            text = subLine,
-                            color = when {
-                                isCurrent -> sky.copy(alpha = 0.85f)
-                                playable -> sub
-                                else -> sub.copy(alpha = 0.5f)
-                            },
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = clock(track.duration),
-                        color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
-                        fontSize = 12.sp
-                    )
-                    IconButton(
-                        onClick = { focus.clearFocus(); onToggleLike(track) },
-                        enabled = !busy,
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
-                            }
+                            .fillMaxWidth()
+                            .clip(rounded)
+                            .background(if (isCurrent) sky.copy(alpha = 0.14f) else paper)
+                            .then(if (playable || isCurrent) Modifier.clickable {
+                                focus.clearFocus()
+                                if (isCurrent) {
+                                    onTogglePlayPause()
+                                } else {
+                                    val idx = playableTracks.indexOfFirst { it.key == track.key }.coerceAtLeast(0)
+                                    onPlayTracks(playableTracks, idx)
+                                }
+                            } else Modifier)
+                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
-                            contentDescription = null,
-                            tint = if (liked) Color(0xFFFF5C8A) else sub,
-                            modifier = Modifier.size(22.dp)
+                        CoverArt(
+                            coverUrl = track.coverUrl,
+                            source = track.source,
+                            size = 44.dp,
+                            cornerRadius = 10.dp,
+                            enabled = playable,
+                            showSourceBadge = true
                         )
-                    }
-                    if (playable) {
-                        val dlStatus = downloads.byTrackKey[track.key]?.status
-                        val isDl = dlStatus == DOWNLOAD_STATUS_DONE ||
-                            dlStatus == DOWNLOAD_STATUS_DOWNLOADING ||
-                            dlStatus == DOWNLOAD_STATUS_QUEUED
-                        Box {
-                            IconButton(
-                                onClick = { focus.clearFocus(); menuOpen = true },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
+                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            val titlePrefix = when {
+                                isCurrent && isPlaying -> "▶ "
+                                isCurrent -> "⏸ "
+                                else -> ""
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Играть следующим") },
-                                    onClick = { menuOpen = false; onPlayNext(track) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Добавить в конец очереди") },
-                                    onClick = { menuOpen = false; onAddToEnd(track) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Волна по треку") },
-                                    onClick = { menuOpen = false; onStartTrackWave(track) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Добавить в плейлист…") },
-                                    onClick = { menuOpen = false; onAddToPlaylist(track) }
-                                )
-                                if (track.source.isOnlineService) {
+                            Text(
+                                text = titlePrefix + track.title,
+                                color = when {
+                                    isCurrent -> sky
+                                    playable -> Color(0xFFF6F4FC)
+                                    else -> sub.copy(alpha = 0.65f)
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subLine = when {
+                                !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
+                                isCurrent -> listOfNotNull(
+                                    if (isPlaying) "Играет" else "На паузе",
+                                    track.artist.ifBlank { null }
+                                ).joinToString(" · ")
+                                else -> track.artist
+                            }
+                            Text(
+                                text = subLine,
+                                color = when {
+                                    isCurrent -> sky.copy(alpha = 0.85f)
+                                    playable -> sub
+                                    else -> sub.copy(alpha = 0.5f)
+                                },
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = clock(track.duration),
+                            color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
+                            fontSize = 12.sp
+                        )
+                        IconButton(
+                            onClick = { focus.clearFocus(); onToggleLike(track) },
+                            enabled = !busy,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                                }
+                        ) {
+                            Icon(
+                                imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
+                                contentDescription = null,
+                                tint = if (liked) Color(0xFFFF5C8A) else sub,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (playable) {
+                            val dlStatus = downloads.byTrackKey[track.key]?.status
+                            val isDl = dlStatus == DOWNLOAD_STATUS_DONE ||
+                                dlStatus == DOWNLOAD_STATUS_DOWNLOADING ||
+                                dlStatus == DOWNLOAD_STATUS_QUEUED
+                            Box {
+                                IconButton(
+                                    onClick = { focus.clearFocus(); menuOpen = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(
-                                        text = { Text(if (isDl) "Удалить из загрузок" else "Скачать оффлайн") },
-                                        onClick = {
-                                            menuOpen = false
-                                            if (isDl) onRemoveDownload(track) else onDownloadTrack(track)
-                                        }
+                                        text = { Text("Играть следующим") },
+                                        onClick = { menuOpen = false; onPlayNext(track) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Добавить в конец очереди") },
+                                        onClick = { menuOpen = false; onAddToEnd(track) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Волна по треку") },
+                                        onClick = { menuOpen = false; onStartTrackWave(track) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Добавить в плейлист…") },
+                                        onClick = { menuOpen = false; onAddToPlaylist(track) }
+                                    )
+                                    if (track.artist.isNotBlank()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Перейти к исполнителю") },
+                                            onClick = { menuOpen = false; onOpenTrackArtist(track) }
+                                        )
+                                    }
+                                    if (track.source.isOnlineService) {
+                                        DropdownMenuItem(
+                                            text = { Text("Открыть альбом") },
+                                            onClick = { menuOpen = false; onOpenTrackAlbum(track) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (isDl) "Удалить из загрузок" else "Скачать оффлайн") },
+                                            onClick = {
+                                                menuOpen = false
+                                                if (isDl) onRemoveDownload(track) else onDownloadTrack(track)
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Поделиться") },
+                                        onClick = { menuOpen = false; context.shareTrack(track) }
                                     )
                                 }
                             }

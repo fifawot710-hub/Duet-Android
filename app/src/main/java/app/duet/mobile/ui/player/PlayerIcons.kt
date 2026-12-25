@@ -600,6 +600,28 @@ internal object PlayerIcons {
         }
     }
 
+    val Sort: ImageVector by lazy {
+        icon("Sort") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(3f, 18f)
+                horizontalLineTo(9f)
+                verticalLineTo(16f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(3f, 6f)
+                verticalLineTo(8f)
+                horizontalLineTo(21f)
+                verticalLineTo(6f)
+                close()
+                moveTo(3f, 13f)
+                horizontalLineTo(15f)
+                verticalLineTo(11f)
+                horizontalLineTo(3f)
+                close()
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

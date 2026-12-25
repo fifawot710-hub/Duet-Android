@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.duet.mobile.BuildConfig
 import app.duet.mobile.core.CoverCache
+import app.duet.mobile.core.DuplicatePriority
 import app.duet.mobile.core.Source
 import app.duet.mobile.diagnostics.BugReportSnapshot
 import app.duet.mobile.diagnostics.DiagnosticsLog
@@ -54,6 +55,7 @@ import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.playback.EQ_BAND_LABELS
 import app.duet.mobile.settings.AppSettings
 import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.settings.AudioQuality
 import app.duet.mobile.settings.AutoSyncPolicy
 import app.duet.mobile.settings.COVER_CACHE_LIMITS_MB
 import app.duet.mobile.settings.EqPreset
@@ -915,7 +917,120 @@ private fun AppSettingsContent(
         }
     }
 
-    // 2. Расцензуривание Яндекса
+    // 2. Жесты и свайпы
+    SettingsSectionCard(title = "Жесты и свайпы") {
+        Text(
+            text = "Все жесты по умолчанию выключены — включите только те, которыми удобно пользоваться одной рукой.",
+            color = sub,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Свайп трека вправо → Играть следующим",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Проведите трек слева направо в Избранном, Плейлисте или Поиске, чтобы поставить его сразу после текущей песни",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.swipeListRightPlayNext,
+                onCheckedChange = { AppSettingsStore.setSwipeListRightPlayNext(it) }
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Свайп трека влево → В конец очереди",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Проведите трек справа налево в списках, чтобы добавить песню в конец текущей очереди",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.swipeListLeftAddEnd,
+                onCheckedChange = { AppSettingsStore.setSwipeListLeftAddEnd(it) }
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Свайп обложки влево → Следующий трек",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "В большом плеере проведите по обложке справа налево, чтобы переключить на следующую песню",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.swipeCoverNext,
+                onCheckedChange = { AppSettingsStore.setSwipeCoverNext(it) }
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Свайп обложки вправо → Предыдущий трек",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "В большом плеере проведите по обложке слева направо, чтобы вернуться к предыдущей песне",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.swipeCoverPrev,
+                onCheckedChange = { AppSettingsStore.setSwipeCoverPrev(it) }
+            )
+        }
+    }
+
+    // 3. Расцензуривание Яндекса
     SettingsSectionCard(title = "Расцензуривание Яндекса") {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1472,6 +1587,40 @@ private fun PlaybackSettingsContent(
 ) {
     var confirmResetOpen by remember { mutableStateOf(false) }
 
+    // 0. Качество звука (битрейт Яндекса)
+    SettingsSectionCard(title = "Качество звука") {
+        Text(
+            text = "Битрейт Яндекс Музыки",
+            color = Color(0xFFF6F4FC),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = settings.audioQuality.hint + ". Применяется к прослушиванию и скачиванию в Music/Duet (VK отдаёт фиксированный поток).",
+            color = sub,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AudioQuality.entries.forEach { q ->
+                val selected = settings.audioQuality == q
+                FilterChip(
+                    selected = selected,
+                    onClick = { AppSettingsStore.setAudioQuality(q) },
+                    label = { Text(q.shortLabel, color = if (selected) paper else sky) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+                )
+            }
+        }
+    }
+
     // 1. Выравнивание громкости
     SettingsSectionCard(title = "Выравнивание громкости") {
         Row(
@@ -1744,6 +1893,78 @@ private fun PlaybackSettingsContent(
 
     // 4. Наушники, автоподмена, рекомендации и сброс
     SettingsSectionCard(title = "Поведение") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Автоплей похожих треков",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Когда очередь доходит до конца, Дуэт автоматически подбирает похожие треки по последней песне",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.autoplaySimilar,
+                onCheckedChange = { AppSettingsStore.setAutoplaySimilar(it) }
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Скрывать дубликаты в «Избранном»",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Прячет одинаковые песни (±5 с) из разных сервисов в общем списке «Все», оставляя лучшую копию",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.hideDuplicates,
+                onCheckedChange = { AppSettingsStore.setHideDuplicates(it) }
+            )
+        }
+        if (settings.hideDuplicates) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DuplicatePriority.entries.forEach { prio ->
+                    val selected = settings.duplicatePriority == prio
+                    FilterChip(
+                        selected = selected,
+                        onClick = { AppSettingsStore.setDuplicatePriority(prio) },
+                        label = { Text(prio.label, color = if (selected) paper else sky, fontSize = 12.sp) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

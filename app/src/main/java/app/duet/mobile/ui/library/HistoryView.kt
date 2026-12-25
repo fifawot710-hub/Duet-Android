@@ -70,7 +70,9 @@ internal fun HistoryView(
     onStartTrackWave: (Track) -> Unit,
     onDownloadTrack: (Track) -> Unit,
     onRemoveDownload: (Track) -> Unit,
-    onAddToPlaylist: (Track) -> Unit
+    onAddToPlaylist: (Track) -> Unit,
+    onOpenArtist: (Track) -> Unit,
+    onOpenAlbum: (Track) -> Unit
 ) {
     val context = LocalContext.current
     var period by rememberSaveable { mutableStateOf(HistoryPeriod.MONTH) }
@@ -460,6 +462,18 @@ internal fun HistoryView(
                                 text = { Text("Добавить в плейлист…") },
                                 onClick = { menuOpen = false; onAddToPlaylist(track) }
                             )
+                            if (track.artist.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Перейти к исполнителю") },
+                                    onClick = { menuOpen = false; onOpenArtist(track) }
+                                )
+                            }
+                            if (!offlineActive && track.source.isOnlineService && track.source in connected) {
+                                DropdownMenuItem(
+                                    text = { Text("Открыть альбом") },
+                                    onClick = { menuOpen = false; onOpenAlbum(track) }
+                                )
+                            }
                             if (track.source.isOnlineService) {
                                 if (isDownloaded || isDownloading) {
                                     DropdownMenuItem(
@@ -482,6 +496,10 @@ internal fun HistoryView(
                                     onClick = { menuOpen = false; context.openTrack(track) }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Поделиться") },
+                                onClick = { menuOpen = false; context.shareTrack(track) }
+                            )
                         }
                     }
                 }

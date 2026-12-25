@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.duet.mobile.core.CoverCache
+import app.duet.mobile.core.DuplicatePriority
+import app.duet.mobile.core.LibrarySort
 import app.duet.mobile.sources.Sources
 import app.duet.mobile.sources.yandex.UncensorCatalog
 import java.net.URI
@@ -56,6 +58,17 @@ internal enum class AutoSyncPolicy(val intervalMs: Long?, val label: String, val
     companion object {
         fun fromName(raw: String?): AutoSyncPolicy =
             entries.firstOrNull { it.name == raw } ?: EVERY_15_MIN
+    }
+}
+
+internal enum class AudioQuality(val targetKbps: Int, val label: String, val shortLabel: String, val hint: String) {
+    ECONOMY(128, "Экономия (до 128 кбит/с)", "Экономия", "Минимум трафика и веса файлов при загрузке"),
+    STANDARD(192, "Базовый (192 кбит/с)", "192 кбит/с", "Сбалансированное качество и трафик — по умолчанию"),
+    HIGH(320, "Высокий (320 кбит/с)", "320 кбит/с", "Максимальный доступный битрейт MP3 Яндекса");
+
+    companion object {
+        fun fromName(raw: String?): AudioQuality =
+            entries.firstOrNull { it.name == raw } ?: STANDARD
     }
 }
 
@@ -119,7 +132,14 @@ internal data class AppSettings(
     val autoCheckUpdates: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
     val dismissedUpdateTag: String = "",
+    val librarySort: LibrarySort = LibrarySort.ADDED_DESC,
+    // Gestures / Swipes (all OFF by default, individually toggleable)
+    val swipeListRightPlayNext: Boolean = false,
+    val swipeListLeftAddEnd: Boolean = false,
+    val swipeCoverNext: Boolean = false,
+    val swipeCoverPrev: Boolean = false,
     // Playback section
+    val audioQuality: AudioQuality = AudioQuality.STANDARD,
     val normalizeVolume: Boolean = false,
     val loudnessTarget: LoudnessTarget = LoudnessTarget.STANDARD,
     val vkBalanceDb: Float = 0f,
@@ -131,6 +151,9 @@ internal data class AppSettings(
     val skipSilence: Boolean = false,
     val pauseOnDisconnect: Boolean = true,
     val autoRescueUnavailable: Boolean = false,
+    val hideDuplicates: Boolean = false,
+    val duplicatePriority: DuplicatePriority = DuplicatePriority.YANDEX_FIRST,
+    val autoplaySimilar: Boolean = false,
     // Offline & Local music section
     val offlineMode: Boolean = false,
     val autoOfflineOnNoNetwork: Boolean = false,
@@ -224,7 +247,14 @@ internal object AppSettingsStore {
     private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
     private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     private val KEY_DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
+    private val KEY_LIBRARY_SORT = stringPreferencesKey("library_sort")
 
+    private val KEY_SWIPE_LIST_RIGHT = booleanPreferencesKey("swipe_list_right_play_next")
+    private val KEY_SWIPE_LIST_LEFT = booleanPreferencesKey("swipe_list_left_add_end")
+    private val KEY_SWIPE_COVER_NEXT = booleanPreferencesKey("swipe_cover_next")
+    private val KEY_SWIPE_COVER_PREV = booleanPreferencesKey("swipe_cover_prev")
+
+    private val KEY_AUDIO_QUALITY = stringPreferencesKey("audio_quality")
     private val KEY_NORMALIZE_VOLUME = booleanPreferencesKey("normalize_volume")
     private val KEY_LOUDNESS_TARGET = stringPreferencesKey("loudness_target")
     private val KEY_VK_BALANCE_DB = floatPreferencesKey("vk_balance_db")
@@ -236,6 +266,9 @@ internal object AppSettingsStore {
     private val KEY_SKIP_SILENCE = booleanPreferencesKey("skip_silence")
     private val KEY_PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
     private val KEY_AUTO_RESCUE_UNAVAILABLE = booleanPreferencesKey("auto_rescue_unavailable")
+    private val KEY_HIDE_DUPLICATES = booleanPreferencesKey("hide_duplicates")
+    private val KEY_DUPLICATE_PRIORITY = stringPreferencesKey("duplicate_priority")
+    private val KEY_AUTOPLAY_SIMILAR = booleanPreferencesKey("autoplay_similar")
 
     private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
     private val KEY_AUTO_OFFLINE_NO_NET = booleanPreferencesKey("auto_offline_no_network")
@@ -291,6 +324,12 @@ internal object AppSettingsStore {
                         autoCheckUpdates = prefs[KEY_AUTO_CHECK_UPDATES] ?: true,
                         lastUpdateCheckMs = (prefs[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
                         dismissedUpdateTag = prefs[KEY_DISMISSED_UPDATE_TAG].orEmpty(),
+                        librarySort = LibrarySort.fromName(prefs[KEY_LIBRARY_SORT]),
+                        swipeListRightPlayNext = prefs[KEY_SWIPE_LIST_RIGHT] ?: false,
+                        swipeListLeftAddEnd = prefs[KEY_SWIPE_LIST_LEFT] ?: false,
+                        swipeCoverNext = prefs[KEY_SWIPE_COVER_NEXT] ?: false,
+                        swipeCoverPrev = prefs[KEY_SWIPE_COVER_PREV] ?: false,
+                        audioQuality = AudioQuality.fromName(prefs[KEY_AUDIO_QUALITY]),
                         normalizeVolume = prefs[KEY_NORMALIZE_VOLUME] ?: false,
                         loudnessTarget = LoudnessTarget.fromName(prefs[KEY_LOUDNESS_TARGET]),
                         vkBalanceDb = (prefs[KEY_VK_BALANCE_DB] ?: 0f).coerceIn(-6f, 6f),
@@ -304,6 +343,9 @@ internal object AppSettingsStore {
                         skipSilence = prefs[KEY_SKIP_SILENCE] ?: false,
                         pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true,
                         autoRescueUnavailable = prefs[KEY_AUTO_RESCUE_UNAVAILABLE] ?: false,
+                        hideDuplicates = prefs[KEY_HIDE_DUPLICATES] ?: false,
+                        duplicatePriority = DuplicatePriority.fromName(prefs[KEY_DUPLICATE_PRIORITY]),
+                        autoplaySimilar = prefs[KEY_AUTOPLAY_SIMILAR] ?: false,
                         offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
                         autoOfflineOnNoNetwork = prefs[KEY_AUTO_OFFLINE_NO_NET] ?: false,
                         downloadWifiOnly = prefs[KEY_DOWNLOAD_WIFI_ONLY] ?: true,
@@ -349,7 +391,13 @@ internal object AppSettingsStore {
     fun setAutoCheckUpdates(enabled: Boolean) = update { it[KEY_AUTO_CHECK_UPDATES] = enabled }
     fun setLastUpdateCheckMs(ms: Long) = update { it[KEY_LAST_UPDATE_CHECK_MS] = ms.coerceAtLeast(0L) }
     fun setDismissedUpdateTag(tag: String) = update { it[KEY_DISMISSED_UPDATE_TAG] = tag }
+    fun setLibrarySort(sort: LibrarySort) = update { it[KEY_LIBRARY_SORT] = sort.name }
+    fun setSwipeListRightPlayNext(enabled: Boolean) = update { it[KEY_SWIPE_LIST_RIGHT] = enabled }
+    fun setSwipeListLeftAddEnd(enabled: Boolean) = update { it[KEY_SWIPE_LIST_LEFT] = enabled }
+    fun setSwipeCoverNext(enabled: Boolean) = update { it[KEY_SWIPE_COVER_NEXT] = enabled }
+    fun setSwipeCoverPrev(enabled: Boolean) = update { it[KEY_SWIPE_COVER_PREV] = enabled }
 
+    fun setAudioQuality(quality: AudioQuality) = update { it[KEY_AUDIO_QUALITY] = quality.name }
     fun setNormalizeVolume(enabled: Boolean) = update { it[KEY_NORMALIZE_VOLUME] = enabled }
     fun setLoudnessTarget(target: LoudnessTarget) = update { it[KEY_LOUDNESS_TARGET] = target.name }
 
@@ -392,6 +440,9 @@ internal object AppSettingsStore {
     fun setSkipSilence(enabled: Boolean) = update { it[KEY_SKIP_SILENCE] = enabled }
     fun setPauseOnDisconnect(enabled: Boolean) = update { it[KEY_PAUSE_ON_DISCONNECT] = enabled }
     fun setAutoRescueUnavailable(enabled: Boolean) = update { it[KEY_AUTO_RESCUE_UNAVAILABLE] = enabled }
+    fun setHideDuplicates(enabled: Boolean) = update { it[KEY_HIDE_DUPLICATES] = enabled }
+    fun setDuplicatePriority(priority: DuplicatePriority) = update { it[KEY_DUPLICATE_PRIORITY] = priority.name }
+    fun setAutoplaySimilar(enabled: Boolean) = update { it[KEY_AUTOPLAY_SIMILAR] = enabled }
 
     fun setOfflineMode(enabled: Boolean) = update { it[KEY_OFFLINE_MODE] = enabled }
     fun setAutoOfflineOnNoNetwork(enabled: Boolean) = update { it[KEY_AUTO_OFFLINE_NO_NET] = enabled }
@@ -414,9 +465,14 @@ internal object AppSettingsStore {
         prefs.remove(KEY_HISTORY_ENABLED)
         prefs.remove(KEY_AUTO_CHECK_UPDATES)
         prefs.remove(KEY_DISMISSED_UPDATE_TAG)
+        prefs.remove(KEY_SWIPE_LIST_RIGHT)
+        prefs.remove(KEY_SWIPE_LIST_LEFT)
+        prefs.remove(KEY_SWIPE_COVER_NEXT)
+        prefs.remove(KEY_SWIPE_COVER_PREV)
     }
 
     fun resetPlaybackSection() = update { prefs ->
+        prefs.remove(KEY_AUDIO_QUALITY)
         prefs.remove(KEY_NORMALIZE_VOLUME)
         prefs.remove(KEY_LOUDNESS_TARGET)
         prefs.remove(KEY_VK_BALANCE_DB)
@@ -428,6 +484,9 @@ internal object AppSettingsStore {
         prefs.remove(KEY_SKIP_SILENCE)
         prefs.remove(KEY_PAUSE_ON_DISCONNECT)
         prefs.remove(KEY_AUTO_RESCUE_UNAVAILABLE)
+        prefs.remove(KEY_HIDE_DUPLICATES)
+        prefs.remove(KEY_DUPLICATE_PRIORITY)
+        prefs.remove(KEY_AUTOPLAY_SIMILAR)
     }
 
     private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

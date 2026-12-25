@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -40,7 +41,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
 import app.duet.mobile.core.Track
 import app.duet.mobile.queue.itemService
+import app.duet.mobile.ui.collection.trackCountLabel
 import app.duet.mobile.ui.components.CoverArt
+import app.duet.mobile.ui.library.shareTrack
+import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
@@ -80,12 +84,20 @@ internal fun QueuePanel(
     modifier: Modifier = Modifier,
     onStartTrackWave: (Track) -> Unit = {},
     onAddToPlaylist: (Track) -> Unit = {},
-    onDownloadTrack: (Track) -> Unit = {}
+    onDownloadTrack: (Track) -> Unit = {},
+    onOpenArtist: (Track) -> Unit = {},
+    onOpenAlbum: (Track) -> Unit = {},
+    onSaveQueueAsPlaylist: (name: String, tracks: List<Track>) -> Unit = { _, _ -> },
+    onClearQueue: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+
+    var saveDialogOpen by remember { mutableStateOf(false) }
+    var confirmClearOpen by remember { mutableStateOf(false) }
 
     var nextUid by remember { mutableLongStateOf(1L) }
     var entries by remember { mutableStateOf<List<QueueEntry>>(emptyList()) }
@@ -256,6 +268,36 @@ internal fun QueuePanel(
                         tint = sky,
                         modifier = Modifier.size(26.dp)
                     )
+                }
+            }
+
+            if (entries.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(panel.copy(alpha = 0.72f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { saveDialogOpen = true },
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, mint.copy(alpha = 0.4f))
+                    ) {
+                        Icon(PlayerIcons.PlaylistAdd, null, tint = mint, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Сохранить как плейлист", color = mint, fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { confirmClearOpen = true },
+                        modifier = Modifier.heightIn(min = 38.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
+                    ) {
+                        Text("Очистить", color = sub, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
             }
 
@@ -443,7 +485,23 @@ internal fun QueuePanel(
                                                     onAddToPlaylist(rowTrack)
                                                 }
                                             )
+                                            if (rowTrack.artist.isNotBlank()) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Перейти к исполнителю") },
+                                                    onClick = {
+                                                        rowMenuOpen = false
+                                                        onOpenArtist(rowTrack)
+                                                    }
+                                                )
+                                            }
                                             if (rowTrack.source.isOnlineService) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Открыть альбом") },
+                                                    onClick = {
+                                                        rowMenuOpen = false
+                                                        onOpenAlbum(rowTrack)
+                                                    }
+                                                )
                                                 DropdownMenuItem(
                                                     text = { Text("Скачать оффлайн") },
                                                     onClick = {
@@ -452,6 +510,13 @@ internal fun QueuePanel(
                                                     }
                                                 )
                                             }
+                                            DropdownMenuItem(
+                                                text = { Text("Поделиться") },
+                                                onClick = {
+                                                    rowMenuOpen = false
+                                                    context.shareTrack(rowTrack)
+                                                }
+                                            )
                                         }
                                         if (i != state.index && i != state.index + 1) {
                                             DropdownMenuItem(
@@ -488,5 +553,95 @@ internal fun QueuePanel(
                 }
             }
         }
+    }
+
+    if (saveDialogOpen) {
+        val allTracks = remember(entries) { entries.mapNotNull { state.toTrack(it.item) } }
+        val activeStart = visualActiveIndex.coerceIn(0, (allTracks.size - 1).coerceAtLeast(0))
+        val fromCurrentTracks = remember(allTracks, activeStart) {
+            if (activeStart > 0 && activeStart < allTracks.size) allTracks.subList(activeStart, allTracks.size)
+            else allTracks
+        }
+        var draftName by remember { mutableStateOf("") }
+        var onlyFromCurrent by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { saveDialogOpen = false },
+            title = { Text("Сохранить очередь как плейлист") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it },
+                        singleLine = true,
+                        label = { Text("Название плейлиста") },
+                        placeholder = { Text("Например: Вечерний микс") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (activeStart > 0 && fromCurrentTracks.size < allTracks.size) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !onlyFromCurrent,
+                                onClick = { onlyFromCurrent = false },
+                                label = { Text("Вся (${allTracks.size})", fontSize = 12.sp) }
+                            )
+                            FilterChip(
+                                selected = onlyFromCurrent,
+                                onClick = { onlyFromCurrent = true },
+                                label = { Text("С текущего (${fromCurrentTracks.size})", fontSize = 12.sp) }
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Будет сохранено: ${trackCountLabel(allTracks.size)}",
+                            color = sub,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val chosen = if (onlyFromCurrent) fromCurrentTracks else allTracks
+                        if (chosen.isNotEmpty()) {
+                            onSaveQueueAsPlaylist(draftName.trim().ifEmpty { "Очередь" }, chosen)
+                        }
+                        saveDialogOpen = false
+                    },
+                    enabled = allTracks.isNotEmpty()
+                ) {
+                    Text("Сохранить", color = mint, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { saveDialogOpen = false }) { Text("Отмена") }
+            }
+        )
+    }
+
+    if (confirmClearOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmClearOpen = false },
+            title = { Text("Очистить текущую очередь?") },
+            text = {
+                Text(
+                    "Очередь очистится, и вы сможете собрать новую с нуля через «Играть следующим» или «В конец очереди»."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearOpen = false
+                        onClearQueue()
+                    }
+                ) {
+                    Text("Очистить", color = Color(0xFFFF7A90))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearOpen = false }) { Text("Отмена") }
+            }
+        )
     }
 }

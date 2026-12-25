@@ -38,11 +38,13 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
+import app.duet.mobile.core.AlbumItem
 import app.duet.mobile.core.CollectionDetail
 import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
+import app.duet.mobile.core.primaryArtistName
 import app.duet.mobile.downloads.DownloadManager
 import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.playback.PlaybackCommands
@@ -300,6 +302,84 @@ fun Duet(
         toast("Удалено из загрузок: ${track.title}")
     }
 
+    fun openArtistFromTrack(track: Track) {
+        val artist = primaryArtistName(track.artist)
+        if (artist.isEmpty()) {
+            toast("У трека не указан исполнитель")
+            return
+        }
+        playerExpanded = false
+        detail = null
+        startTabApplied = true
+        if (!offlineActive && connected.isNotEmpty()) {
+            tab = TAB_SEARCH
+            model.runSearch(artist)
+        } else {
+            tab = TAB_FAVORITES
+            favoritesSection = 0
+            filter = null
+            query = artist
+        }
+    }
+
+    fun openAlbumFromTrack(track: Track) {
+        if (offlineActive) {
+            toast("Открытие альбома недоступно в оффлайн-режиме")
+            return
+        }
+        if (!track.source.isOnlineService || track.source !in connected) {
+            toast("Подключите ${track.source.label} в «Настройках → Аккаунты»")
+            return
+        }
+        playerExpanded = false
+        val directAlbumId = track.albumId?.takeIf { it.isNotBlank() }
+            ?: library?.tracks?.firstOrNull { it.key == track.key }?.albumId?.takeIf { it.isNotBlank() }
+        if (track.source == Source.YANDEX && directAlbumId != null) {
+            detail = CollectionDetail.Album(
+                AlbumItem(
+                    source = Source.YANDEX,
+                    id = directAlbumId,
+                    title = track.title,
+                    artist = track.artist,
+                    coverUrl = track.coverUrl
+                )
+            )
+            return
+        }
+        toast("Ищем альбом…")
+        uiScope.launch {
+            val foundAlbum = runCatching {
+                val res = Sources.source(track.source).search("${track.artist} ${track.title}".trim())
+                res.albums.firstOrNull()
+                    ?: res.tracks.firstOrNull { !it.albumId.isNullOrBlank() }?.let { t ->
+                        AlbumItem(t.source, t.albumId!!, t.title, t.artist, coverUrl = t.coverUrl)
+                    }
+            }.getOrNull()
+            if (foundAlbum != null) {
+                detail = CollectionDetail.Album(foundAlbum)
+            } else {
+                toast("Альбом для этого трека не найден")
+            }
+        }
+    }
+
+    fun saveQueueAsPlaylist(name: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        model.createDuetPlaylist(name, tracks) {
+            toast("Плейлист «$name» сохранён (${trackCountLabel(tracks.size)})")
+        }
+    }
+
+    fun clearPlayerQueue() {
+        if (player?.isConnected != true) return
+        player.sendCustomCommand(PlaybackCommands.STOP_WAVE, Bundle.EMPTY)
+        player.sendCustomCommand(PlaybackCommands.RESET_SHUFFLE, Bundle.EMPTY)
+        player.stop()
+        player.clearMediaItems()
+        playerExpanded = false
+        toast("Очередь очищена")
+    }
+
     fun handleToggleLike(track: Track) {
         model.toggleLike(track, inWave = playerState.waveActive) { outcome ->
             outcome.onSuccess { nowLiked ->
@@ -452,6 +532,10 @@ fun Duet(
                                     onDownloadTracks = ::enqueueDownloads,
                                     onRemoveDownload = ::removeDownload,
                                     onAddToPlaylist = { playlistPickerTrack = it },
+                                    onOpenArtist = ::openArtistFromTrack,
+                                    onOpenAlbum = ::openAlbumFromTrack,
+                                    swipeRightPlayNext = appSettings.swipeListRightPlayNext,
+                                    swipeLeftAddEnd = appSettings.swipeListLeftAddEnd,
                                     onRemoveFromLocalPlaylist = { plId, key ->
                                         model.removeTrackFromDuetPlaylist(plId, key)
                                         toast("Убрано из плейлиста")
@@ -692,6 +776,14 @@ fun Duet(
                                                         onDownloadTracks = ::enqueueDownloads,
                                                         onRemoveDownload = ::removeDownload,
                                                         onAddToPlaylist = { playlistPickerTrack = it },
+                                                        onOpenArtist = ::openArtistFromTrack,
+                                                        onOpenAlbum = ::openAlbumFromTrack,
+                                                        librarySort = appSettings.librarySort,
+                                                        onSelectSort = AppSettingsStore::setLibrarySort,
+                                                        hideDuplicates = appSettings.hideDuplicates,
+                                                        duplicatePriority = appSettings.duplicatePriority,
+                                                        swipeRightPlayNext = appSettings.swipeListRightPlayNext,
+                                                        swipeLeftAddEnd = appSettings.swipeListLeftAddEnd,
                                                         onOpenAccounts = ::openAccounts,
                                                         onOpenOfflineSettings = ::openOfflineSettings
                                                     ) { items, start ->
@@ -734,7 +826,9 @@ fun Duet(
                                                         onStartTrackWave = ::startTrackWave,
                                                         onDownloadTrack = { enqueueDownloads(listOf(it)) },
                                                         onRemoveDownload = ::removeDownload,
-                                                        onAddToPlaylist = { playlistPickerTrack = it }
+                                                        onAddToPlaylist = { playlistPickerTrack = it },
+                                                        onOpenArtist = ::openArtistFromTrack,
+                                                        onOpenAlbum = ::openAlbumFromTrack
                                                     )
                                                 }
                                             }
@@ -761,6 +855,10 @@ fun Duet(
                                         onDownloadTrack = { enqueueDownloads(listOf(it)) },
                                         onRemoveDownload = ::removeDownload,
                                         onAddToPlaylist = { playlistPickerTrack = it },
+                                        onOpenTrackArtist = ::openArtistFromTrack,
+                                        onOpenTrackAlbum = ::openAlbumFromTrack,
+                                        swipeRightPlayNext = appSettings.swipeListRightPlayNext,
+                                        swipeLeftAddEnd = appSettings.swipeListLeftAddEnd,
                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
                                         onOpenAlbum = { alb -> detail = CollectionDetail.Album(alb) },
                                         onOpenArtist = { art -> detail = CollectionDetail.Artist(art) },
@@ -862,6 +960,12 @@ fun Duet(
                         onDownloadTrack = { enqueueDownloads(listOf(it)) },
                         onRemoveDownload = ::removeDownload,
                         onAddToPlaylist = { playlistPickerTrack = it },
+                        onOpenArtist = ::openArtistFromTrack,
+                        onOpenAlbum = ::openAlbumFromTrack,
+                        onSaveQueueAsPlaylist = ::saveQueueAsPlaylist,
+                        onClearQueue = ::clearPlayerQueue,
+                        swipeCoverNext = appSettings.swipeCoverNext,
+                        swipeCoverPrev = appSettings.swipeCoverPrev,
                         keepScreenOn = appSettings.keepScreenOnInPlayer,
                         onCollapse = { playerExpanded = false }
                     )

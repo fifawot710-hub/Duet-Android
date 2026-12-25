@@ -1,0 +1,131 @@
+package app.duet.mobile.core
+
+import app.duet.mobile.playback.trackMatchKey
+import kotlin.math.abs
+
+internal enum class LibrarySort(val label: String, val shortLabel: String) {
+    ADDED_DESC("Сначала новые", "Новые"),
+    ADDED_ASC("Сначала старые", "Старые"),
+    TITLE_ASC("По названию (А–Я)", "Название"),
+    ARTIST_ASC("По исполнителю (А–Я)", "Исполнитель"),
+    DOWNLOADED_FIRST("Сначала скачанные", "Скачанные");
+
+    companion object {
+        fun fromName(raw: String?): LibrarySort =
+            entries.firstOrNull { it.name == raw } ?: ADDED_DESC
+    }
+}
+
+internal enum class DuplicatePriority(val label: String) {
+    YANDEX_FIRST("Приоритет Яндекса"),
+    VK_FIRST("Приоритет VK");
+
+    companion object {
+        fun fromName(raw: String?): DuplicatePriority =
+            entries.firstOrNull { it.name == raw } ?: YANDEX_FIRST
+    }
+}
+
+internal data class DeduplicatedResult(
+    val tracks: List<Track>,
+    val hiddenCount: Int
+)
+
+private const val DEDUP_DURATION_TOLERANCE_MS = 5_000L
+
+/**
+ * Hides cross-service / local duplicate recordings in the unified "Все" library view.
+ * Two tracks are treated as duplicates when their normalized `trackMatchKey` matches and
+ * their durations are within ±5 s (or either has unknown duration 0).
+ * Keeps the highest-priority playable copy in place: available > downloaded > preferred service.
+ */
+internal fun deduplicateTracks(
+    tracks: List<Track>,
+    downloadedKeys: Set<String>,
+    priority: DuplicatePriority
+): DeduplicatedResult {
+    if (tracks.size <= 1) return DeduplicatedResult(tracks, 0)
+
+    fun score(track: Track): Int {
+        var s = 0
+        if (track.available) s += 100
+        if (track.source == Source.LOCAL || track.key in downloadedKeys) s += 20
+        s += when (priority) {
+            DuplicatePriority.YANDEX_FIRST -> when (track.source) {
+                Source.YANDEX -> 10
+                Source.VK -> 6
+                Source.LOCAL -> 3
+            }
+            DuplicatePriority.VK_FIRST -> when (track.source) {
+                Source.VK -> 10
+                Source.YANDEX -> 6
+                Source.LOCAL -> 3
+            }
+        }
+        return s
+    }
+
+    fun durationsMatch(a: Long, b: Long): Boolean {
+        if (a <= 0L || b <= 0L) return true
+        return abs(a - b) <= DEDUP_DURATION_TOLERANCE_MS
+    }
+
+    val result = ArrayList<Track>(tracks.size)
+    // Map normalized matchKey -> list of indices inside `result`
+    val buckets = HashMap<String, MutableList<Int>>(tracks.size)
+    var hidden = 0
+
+    for (track in tracks) {
+        val mKey = trackMatchKey(track.artist, track.title)
+        if (mKey.isEmpty()) {
+            result.add(track)
+            continue
+        }
+        val bucket = buckets[mKey]
+        val dupIdx = bucket?.firstOrNull { idx ->
+            val existing = result[idx]
+            // Never collapse two different IDs from the same source unless identical key
+            (existing.source != track.source || existing.key == track.key) &&
+                durationsMatch(existing.duration, track.duration)
+        }
+        if (dupIdx == null) {
+            val newIdx = result.size
+            result.add(track)
+            buckets.getOrPut(mKey) { ArrayList(2) }.add(newIdx)
+        } else {
+            hidden++
+            if (score(track) > score(result[dupIdx])) {
+                result[dupIdx] = track
+            }
+        }
+    }
+
+    return DeduplicatedResult(result, hidden)
+}
+
+internal fun sortLibraryTracks(
+    tracks: List<Track>,
+    sort: LibrarySort,
+    downloadedKeys: Set<String>
+): List<Track> {
+    if (tracks.size <= 1) return tracks
+    return when (sort) {
+        LibrarySort.ADDED_DESC -> tracks
+        LibrarySort.ADDED_ASC -> tracks.asReversed()
+        LibrarySort.TITLE_ASC -> tracks.sortedWith(
+            compareBy<Track> { normalize(it.title) }.thenBy { normalize(it.artist) }
+        )
+        LibrarySort.ARTIST_ASC -> tracks.sortedWith(
+            compareBy<Track> { normalize(it.artist).ifEmpty { "\uFFFF" } }.thenBy { normalize(it.title) }
+        )
+        LibrarySort.DOWNLOADED_FIRST -> tracks.sortedByDescending {
+            it.source == Source.LOCAL || it.key in downloadedKeys
+        }
+    }
+}
+
+internal fun primaryArtistName(artist: String): String =
+    artist.split(',', ';', '&')
+        .firstOrNull { it.isNotBlank() }
+        ?.trim()
+        .orEmpty()

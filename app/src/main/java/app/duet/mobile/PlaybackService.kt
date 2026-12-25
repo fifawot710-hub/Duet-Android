@@ -54,6 +54,8 @@ import app.duet.mobile.queue.unshuffleQueue
 import app.duet.mobile.queue.vkId
 import app.duet.mobile.settings.AppSettings
 import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.settings.AudioQuality
+import app.duet.mobile.settings.effectiveOfflineMode
 import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.Sources
 import com.google.common.util.concurrent.Futures
@@ -90,6 +92,9 @@ class PlaybackService : MediaSessionService() {
     private var fadeMultiplier: Float = 1f
     private var fadeInActive: Boolean = false
     private var lastOffloadEnabled: Boolean? = null
+    private var lastAudioQuality: AudioQuality? = null
+    private var lastAutoplaySeedKey: String? = null
+    private var autoplayJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -200,6 +205,9 @@ class PlaybackService : MediaSessionService() {
         persistenceListener = object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    if (player.mediaItemCount == 0 || player.currentMediaItemIndex < player.mediaItemCount - 1) {
+                        lastAutoplaySeedKey = null
+                    }
                     refreshQueueMeta(player)
                     persistence.onTimelineChanged()
                     schedulePrefetch(player)
@@ -227,6 +235,8 @@ class PlaybackService : MediaSessionService() {
                         waveEngine.onTrackTransition(mediaId, autoEnded)
                     }
                     maybeRefillWave(player)
+                } else {
+                    maybeTriggerAutoplay(player, resumeAfterAppend = false)
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -243,6 +253,9 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_ENDED) {
                     sleepTimer.onTrackEndedAuto()
                     historyTracker.flushCurrent()
+                    if (!sleepTimer.state.afterTrack) {
+                        maybeTriggerAutoplay(player, resumeAfterAppend = true)
+                    }
                 } else if (playbackState == Player.STATE_READY) {
                     syncHistoryTrack(player, player.currentMediaItem)
                 }
@@ -406,6 +419,11 @@ class PlaybackService : MediaSessionService() {
         }
         serviceScope.launch {
             AppSettingsStore.state.collect { settings ->
+                if (lastAudioQuality != null && lastAudioQuality != settings.audioQuality) {
+                    catalog.clearService(Source.YANDEX)
+                    DiagnosticsLog.record("AUDIO", "Quality=${settings.audioQuality.name}")
+                }
+                lastAudioQuality = settings.audioQuality
                 applyAudioSettings(player, settings)
             }
         }
@@ -753,6 +771,65 @@ class PlaybackService : MediaSessionService() {
             while (isActive && player.isPlaying) {
                 delay(5_000L)
                 historyTracker.onHeartbeat()
+            }
+        }
+    }
+
+    private fun maybeTriggerAutoplay(player: Player, resumeAfterAppend: Boolean) {
+        val settings = AppSettingsStore.state.value
+        if (!settings.autoplaySimilar) return
+        if (waveEngine.status.active) return
+        if (player.repeatMode != Player.REPEAT_MODE_OFF) return
+        if (effectiveOfflineMode(settings.offlineMode, settings.autoOfflineOnNoNetwork, NetworkMonitor.status.value.isOnline)) {
+            return
+        }
+        val count = player.mediaItemCount
+        if (count <= 0) return
+        val curIdx = player.currentMediaItemIndex
+        if (curIdx != count - 1) return
+        val lastItem = player.getMediaItemAt(curIdx)
+        val mediaId = lastItem.mediaId
+        if (mediaId.isBlank() || mediaId == lastAutoplaySeedKey) return
+        if (autoplayJob?.isActive == true) return
+
+        val (service, nativeId) = fullId(mediaId)?.let { Source.YANDEX to it }
+            ?: vkId(mediaId)?.let { Source.VK to it }
+            ?: app.duet.mobile.queue.localId(mediaId)?.let { Source.LOCAL to it }
+            ?: return
+        val title = lastItem.mediaMetadata.title?.toString().orEmpty()
+        val artist = lastItem.mediaMetadata.artist?.toString().orEmpty()
+        val dur = lastItem.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
+        val seedTrack = runCatching { Track(service, nativeId, title, artist, dur) }.getOrNull() ?: return
+
+        lastAutoplaySeedKey = mediaId
+        autoplayJob = serviceScope.launch {
+            try {
+                val resolvedSeed = if (seedTrack.source == Source.LOCAL) {
+                    Sources.findTwinInService(seedTrack, Source.YANDEX)
+                        ?: Sources.findTwinInService(seedTrack, Source.VK)
+                } else seedTrack
+                if (resolvedSeed == null || !Sources.source(resolvedSeed.source).isConnected()) return@launch
+                val followUp = waveEngine.startTrackWave(resolvedSeed)
+                if (followUp.isEmpty()) {
+                    waveEngine.stop()
+                    return@launch
+                }
+                val items = followUp.map { it.streamSource().asMediaItem() }
+                val insertAt = player.mediaItemCount
+                player.addMediaItems(items)
+                waveEngine.onTrackTransition(mediaId, autoEnded = false)
+                if (resumeAfterAppend && player.playbackState == Player.STATE_ENDED && insertAt < player.mediaItemCount) {
+                    player.seekTo(insertAt, 0L)
+                    player.prepare()
+                    player.play()
+                }
+                schedulePrefetch(player)
+                publishSessionExtras()
+                DiagnosticsLog.record("AUTOPLAY", "Added ${items.size} similar tracks")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                waveEngine.stop()
             }
         }
     }

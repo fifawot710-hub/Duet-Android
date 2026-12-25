@@ -386,18 +386,22 @@ internal class YandexApi(@Volatile private var token: String) {
      * fetch the chosen one's descriptor and sign it. Links expire within minutes,
      * so this runs at play time.
      */
-    fun streamUrl(trackId: String): String {
+    fun streamUrl(trackId: String, preferredBitrateKbps: Int = 192): String {
         val list = get("/tracks/$trackId/download-info").asArray().objects()
             .filter { it.text("downloadInfoUrl").isNotEmpty() }
         if (list.isEmpty()) throw IOException("Яндекс не отдал ссылку на трек")
 
-        // Prefer mp3 at the highest offered bitrate.
-        val best = list.filter {
-            val codec = it.text("codec")
-            codec.isEmpty() || codec == "mp3"
-        }.maxByOrNull { it.optLong("bitrateInKbps") } ?: list[0]
+        val candidates = list.map { obj ->
+            YandexDownloadCandidate(
+                url = obj.text("downloadInfoUrl"),
+                codec = obj.text("codec").lowercase(),
+                bitrateKbps = obj.optInt("bitrateInKbps", 0)
+            )
+        }
+        val chosen = pickYandexDownloadCandidate(candidates, preferredBitrateKbps)
+            ?: throw IOException("Яндекс не отдал подходящий поток")
 
-        val (status, body) = http("${best.text("downloadInfoUrl")}&format=json", headers = headers())
+        val (status, body) = http("${chosen.url}&format=json", headers = headers())
         if (status !in 200..299) throw IOException("Яндекс: ошибка $status при получении ссылки")
         val descriptor = JSONObject(body)
         val host = descriptor.text("host")
@@ -444,6 +448,30 @@ internal class YandexApi(@Volatile private var token: String) {
         }
         return payload.opt("result")
     }
+}
+
+internal data class YandexDownloadCandidate(
+    val url: String,
+    val codec: String,
+    val bitrateKbps: Int
+)
+
+/**
+ * Select the closest MP3 stream matching [preferredBitrateKbps]:
+ * - >= 320: highest available MP3 bitrate
+ * - <= 192: highest MP3 bitrate that does not exceed target (or lowest available if all exceed it)
+ */
+internal fun pickYandexDownloadCandidate(
+    candidates: List<YandexDownloadCandidate>,
+    preferredBitrateKbps: Int
+): YandexDownloadCandidate? {
+    if (candidates.isEmpty()) return null
+    val pool = candidates.filter { it.codec.isEmpty() || it.codec == "mp3" }.ifEmpty { candidates }
+    if (preferredBitrateKbps >= 320) {
+        return pool.maxByOrNull { it.bitrateKbps }
+    }
+    return pool.filter { it.bitrateKbps in 1..preferredBitrateKbps }.maxByOrNull { it.bitrateKbps }
+        ?: pool.minByOrNull { if (it.bitrateKbps > 0) it.bitrateKbps else Int.MAX_VALUE }
 }
 
 /** A track row; null when the service listed one without a valid numeric id. */
