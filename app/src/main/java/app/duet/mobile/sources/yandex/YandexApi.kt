@@ -14,12 +14,19 @@ import app.duet.mobile.core.http
 import app.duet.mobile.core.objects
 import app.duet.mobile.core.orEmpty
 import app.duet.mobile.core.text
+import app.duet.mobile.lyrics.LyricsSource
+import app.duet.mobile.lyrics.TrackLyrics
+import app.duet.mobile.lyrics.parseLrc
 import app.duet.mobile.playback.TrackLoudness
 import app.duet.mobile.sources.SessionExpiredError
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -40,6 +47,9 @@ private const val CLIENT_HEADER = "YandexMusicAndroid/24023621"
 
 /** Long-standing signing salt for Yandex Music download links. */
 private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
+
+/** Signing key for Yandex Music lyrics endpoint. */
+private const val LYRICS_SALT = "p93jhgh689SBReK6ghtw62"
 
 private val NUMERIC_ID = Regex("[0-9]+")
 
@@ -253,9 +263,15 @@ internal class YandexApi(@Volatile private var token: String) {
     }
 
     /** Personal "Моя волна" station batch. */
-    fun wave(afterId: String? = null): YandexWaveBatch {
+    fun wave(afterId: String? = null): YandexWaveBatch = stationWave("user:onyourwave", afterId)
+
+    /** Infinite radio station seeded from a single track (`track:<id>`). */
+    fun trackWave(seedTrackId: String, afterId: String? = null): YandexWaveBatch =
+        stationWave("track:${URLEncoder.encode(seedTrackId, "UTF-8")}", afterId)
+
+    private fun stationWave(stationId: String, afterId: String?): YandexWaveBatch {
         val suffix = if (afterId.isNullOrBlank()) "" else "&queue=${URLEncoder.encode(afterId, "UTF-8")}"
-        val data = get("/rotor/station/user:onyourwave/tracks?settings2=true$suffix").asObject()
+        val data = get("/rotor/station/$stationId/tracks?settings2=true$suffix").asObject()
         val tracks = data.optJSONArray("sequence").orEmpty().objects()
             .mapNotNull { item -> item.optJSONObject("track")?.let(::toTrack) }
         val batchId = data.text("batchId").ifEmpty { null }
@@ -314,7 +330,8 @@ internal class YandexApi(@Volatile private var token: String) {
         batchId: String?,
         type: String,
         trackId: String? = null,
-        playedSeconds: Int? = null
+        playedSeconds: Int? = null,
+        stationId: String = "user:onyourwave"
     ) {
         val payload = JSONObject().apply {
             put("type", type)
@@ -325,8 +342,43 @@ internal class YandexApi(@Volatile private var token: String) {
         }
         val query = if (!batchId.isNullOrBlank()) "?batch-id=${URLEncoder.encode(batchId, "UTF-8")}" else ""
         runCatching {
-            postJson("/rotor/station/user:onyourwave/feedback$query", payload.toString())
+            postJson("/rotor/station/$stationId/feedback$query", payload.toString())
         }
+    }
+
+    /** Fetch synced (LRC) or plain lyrics for a track using Yandex HMAC-SHA256 signature. */
+    fun lyrics(trackId: String): TrackLyrics? {
+        if (!NUMERIC_ID.matches(trackId)) return null
+        val lrcRaw = fetchLyricsFormat(trackId, "LRC")
+        if (!lrcRaw.isNullOrBlank()) {
+            val lines = parseLrc(lrcRaw)
+            if (lines.isNotEmpty()) {
+                return TrackLyrics(
+                    text = lines.joinToString("\n") { it.text },
+                    lines = lines,
+                    source = LyricsSource.YANDEX
+                )
+            }
+        }
+        val plain = fetchLyricsFormat(trackId, "TEXT")?.trim()
+        return if (!plain.isNullOrEmpty()) {
+            TrackLyrics(text = plain, lines = emptyList(), source = LyricsSource.YANDEX)
+        } else null
+    }
+
+    private fun fetchLyricsFormat(trackId: String, format: String): String? {
+        val stamp = System.currentTimeMillis() / 1000L
+        val sign = signYandexLyrics(trackId, stamp)
+        val encodedSign = URLEncoder.encode(sign, "UTF-8")
+        return runCatching {
+            val data = get("/tracks/$trackId/lyrics?format=$format&timeStamp=$stamp&sign=$encodedSign").asObject()
+            val downloadUrl = data.text("downloadUrl")
+            val uri = runCatching { URI(downloadUrl) }.getOrNull() ?: return null
+            if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.rawUserInfo != null) return null
+            // Never attach OAuth headers to external lyrics CDN download URLs.
+            val (status, body) = http(downloadUrl, headers = mapOf("Accept" to "text/plain; charset=utf-8"))
+            if (status in 200..299) body.trim().takeIf { it.isNotEmpty() } else null
+        }.getOrNull()
     }
 
     /**
@@ -471,6 +523,13 @@ private val YANDEX_TUNING_LABELS: Map<String, Pair<String, Map<String, String>>>
         "popular" to "Популярное"
     ))
 )
+
+internal fun signYandexLyrics(trackId: String, timestampSec: Long): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(SecretKeySpec(LYRICS_SALT.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+    val digest = mac.doFinal("$trackId$timestampSec".toByteArray(Charsets.UTF_8))
+    return Base64.getEncoder().encodeToString(digest)
+}
 
 internal fun buildYandexWaveTuning(
     values: Map<String, String>,

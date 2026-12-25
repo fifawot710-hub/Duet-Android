@@ -1,0 +1,112 @@
+package app.duet.mobile.lyrics
+
+import app.duet.mobile.core.Source
+import app.duet.mobile.core.Track
+import app.duet.mobile.sources.Sources
+import java.util.Collections
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Multi-source lyrics resolver with an in-memory LRU cache:
+ * - Yandex tracks: Yandex LRC -> LRCLIB synced -> Yandex plain -> LRCLIB plain.
+ * - VK tracks: Yandex twin LRC (if Yandex connected) -> LRCLIB synced -> VK plain -> Yandex/LRCLIB plain.
+ */
+internal class LyricsRepository(
+    private val fetchYandexLyrics: suspend (trackId: String) -> TrackLyrics?,
+    private val fetchVkLyrics: suspend (trackId: String) -> TrackLyrics?,
+    private val findYandexTwinId: suspend (track: Track) -> String?,
+    private val fetchLrclib: suspend (artist: String, title: String, durationMs: Long) -> TrackLyrics?,
+    private val isYandexConnected: () -> Boolean,
+    private val isVkConnected: () -> Boolean
+) {
+    private val cache: MutableMap<String, TrackLyrics?> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, TrackLyrics?>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackLyrics?>?): Boolean =
+                size > 60
+        }
+    )
+
+    suspend fun load(track: Track, force: Boolean = false): TrackLyrics? {
+        if (!force && cache.containsKey(track.key)) {
+            return cache[track.key]
+        }
+        val resolved = resolve(track)
+        cache[track.key] = resolved
+        return resolved
+    }
+
+    fun clear() {
+        cache.clear()
+    }
+
+    private suspend fun resolve(track: Track): TrackLyrics? {
+        var plainFallback: TrackLyrics? = null
+
+        when (track.source) {
+            Source.YANDEX -> {
+                if (isYandexConnected()) {
+                    val ya = safeCall { fetchYandexLyrics(track.id) }
+                    if (ya != null) {
+                        if (ya.synced) return ya
+                        plainFallback = ya
+                    }
+                }
+                val lrc = safeCall { fetchLrclib(track.artist, track.title, track.duration) }
+                if (lrc != null) {
+                    if (lrc.synced) return lrc
+                    if (plainFallback == null) plainFallback = lrc
+                }
+                return plainFallback
+            }
+
+            Source.VK -> {
+                // First try Yandex twin for synced LRC (same trick as Windows Duet).
+                if (isYandexConnected()) {
+                    val twinId = safeCall { findYandexTwinId(track) }
+                    if (!twinId.isNullOrBlank()) {
+                        val ya = safeCall { fetchYandexLyrics(twinId) }
+                        if (ya != null) {
+                            if (ya.synced) return ya
+                            plainFallback = ya
+                        }
+                    }
+                }
+                // Next try LRCLIB so VK tracks can still get synced lyrics when Yandex lacks them.
+                val lrc = safeCall { fetchLrclib(track.artist, track.title, track.duration) }
+                if (lrc != null && lrc.synced) return lrc
+
+                // Native VK plain lyrics if available.
+                if (isVkConnected()) {
+                    val vk = safeCall { fetchVkLyrics(track.id) }
+                    if (vk != null) return vk
+                }
+                return plainFallback ?: lrc
+            }
+        }
+    }
+
+    private suspend fun <T> safeCall(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    companion object {
+        val default: LyricsRepository by lazy {
+            LyricsRepository(
+                fetchYandexLyrics = { id -> Sources.yandex.lyrics(id) },
+                fetchVkLyrics = { id -> Sources.vk.lyrics(id) },
+                findYandexTwinId = { track -> Sources.findTwinInService(track, Source.YANDEX)?.id },
+                fetchLrclib = { artist, title, dur ->
+                    withContext(Dispatchers.IO) { LrclibClient.fetch(artist, title, dur) }
+                },
+                isYandexConnected = { Sources.yandex.isConnected() },
+                isVkConnected = { Sources.vk.isConnected() }
+            )
+        }
+    }
+}

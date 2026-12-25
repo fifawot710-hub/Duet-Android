@@ -19,6 +19,7 @@ import app.duet.mobile.database.LibraryDatabase
 import app.duet.mobile.database.LibraryIssue
 import app.duet.mobile.database.LibraryPart
 import app.duet.mobile.database.LibraryRepository
+import app.duet.mobile.database.PlayHistoryRow
 import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.previewId
 import app.duet.mobile.queue.vkId
@@ -30,10 +31,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -118,8 +122,18 @@ class Collections(app: Application) : AndroidViewModel(app) {
     internal val waveTuning = MutableStateFlow(WaveTuningState())
     internal val likeBusy = MutableStateFlow<Set<String>>(emptySet())
 
-    private val libraryDao = LibraryDatabase.open(app).library()
+    private val db = LibraryDatabase.open(app)
+    private val libraryDao = db.library()
+    private val historyDao = db.history()
     private val repository = LibraryRepository(libraryDao)
+    internal val history: StateFlow<List<PlayHistoryRow>> = historyDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { historyDao.clearAll() }
+        }
+    }
     private class Loaded(val ownerKey: String?, val part: LibraryPart)
     private val live = mutableMapOf<Source, Loaded>()
     private val libraryLocks = Source.entries.associateWith { Mutex() }

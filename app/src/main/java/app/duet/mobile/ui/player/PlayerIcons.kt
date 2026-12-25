@@ -433,6 +433,49 @@ internal object PlayerIcons {
         }
     }
 
+    val Lyrics: ImageVector by lazy {
+        icon("Lyrics") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(14f, 2f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 2f, 2f, 2.9f, 2f, 4f)
+                verticalLineTo(20f)
+                lineTo(6f, 16f)
+                horizontalLineTo(14f)
+                curveTo(15.1f, 16f, 16f, 15.1f, 16f, 14f)
+                verticalLineTo(4f)
+                curveTo(16f, 2.9f, 15.1f, 2f, 14f, 2f)
+                close()
+                moveTo(14f, 14f)
+                horizontalLineTo(5.17f)
+                lineTo(4f, 15.17f)
+                verticalLineTo(4f)
+                horizontalLineTo(14f)
+                close()
+                moveTo(6f, 7f)
+                horizontalLineTo(12f)
+                verticalLineTo(8.5f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(6f, 10f)
+                horizontalLineTo(10f)
+                verticalLineTo(11.5f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(20f, 6f)
+                verticalLineTo(14.55f)
+                curveTo(19.41f, 14.21f, 18.73f, 14f, 18f, 14f)
+                curveTo(15.79f, 14f, 14f, 15.79f, 14f, 18f)
+                reflectiveCurveTo(15.79f, 22f, 18f, 22f)
+                reflectiveCurveTo(22f, 20.21f, 22f, 18f)
+                verticalLineTo(8f)
+                horizontalLineTo(24f)
+                verticalLineTo(6f)
+                close()
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

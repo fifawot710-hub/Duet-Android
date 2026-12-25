@@ -8,7 +8,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -58,6 +60,7 @@ internal fun FullPlayer(
     likeBusy: Set<String>,
     onToggleLike: (Track) -> Unit,
     onDislike: (Track) -> Unit,
+    onStartTrackWave: (Track) -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
     keepScreenOn: Boolean = false
@@ -75,12 +78,17 @@ internal fun FullPlayer(
     }
 
     var queueOpen by remember { mutableStateOf(false) }
+    var lyricsOpen by remember { mutableStateOf(false) }
     var sleepDialogOpen by remember { mutableStateOf(false) }
     var dismissDrag by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
     BackHandler {
-        if (queueOpen) queueOpen = false else onCollapse()
+        when {
+            lyricsOpen -> lyricsOpen = false
+            queueOpen -> queueOpen = false
+            else -> onCollapse()
+        }
     }
 
     if (sleepDialogOpen && player != null) {
@@ -268,9 +276,21 @@ internal fun FullPlayer(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        state.rescuedFrom?.let { rescued ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Спасён автоподменой · играет из ${rescued.label}",
+                                color = gold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .background(gold.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
-                    // Dislike (left of Like) & Like buttons on the left side of the player
+                    // Dislike (left of Like), Like, wave badge & "Волна по треку" button
                     val currentTrack = state.currentAsTrack()
                     if (currentTrack != null && currentTrack.source in connected) {
                         val liked = isLiked(currentTrack)
@@ -310,13 +330,31 @@ internal fun FullPlayer(
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
+                            Spacer(Modifier.weight(1f))
                             if (state.waveActive) {
-                                Spacer(Modifier.weight(1f))
+                                val waveText = state.waveSeedLabel?.let { "Волна · $it" }
+                                    ?: "Моя волна · ${state.waveMode.label}"
                                 Text(
-                                    text = "Моя волна · ${state.waveMode.label}",
+                                    text = waveText,
                                     color = sky,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 150.dp).padding(end = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onStartTrackWave(currentTrack) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Волна по треку" }
+                            ) {
+                                Icon(
+                                    imageVector = PlayerIcons.Wave,
+                                    contentDescription = null,
+                                    tint = sky,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -450,23 +488,48 @@ internal fun FullPlayer(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Bottom secondary row: Sleep Timer & Queue button (right)
+                    // Bottom secondary row: Lyrics, Sleep Timer & Queue buttons
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        OutlinedButton(
+                            onClick = { lyricsOpen = true },
+                            enabled = state.currentAsTrack() != null,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
+                            border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
+                        ) {
+                            Icon(
+                                imageVector = PlayerIcons.Lyrics,
+                                contentDescription = null,
+                                tint = sky,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Текст",
+                                color = Color(0xFFF6F4FC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp
+                            )
+                        }
+
                         val sleepActive = state.sleepAfterTrack || state.sleepRemainingMs > 0L
                         val sleepText = when {
-                            state.sleepAfterTrack -> "После трека"
+                            state.sleepAfterTrack -> "После"
                             state.sleepRemainingMs > 0L -> clock(state.sleepRemainingMs)
-                            else -> "Таймер сна"
+                            else -> "Таймер"
                         }
                         OutlinedButton(
                             onClick = { sleepDialogOpen = true },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = if (sleepActive) sky.copy(alpha = 0.14f) else panel
                             ),
@@ -476,15 +539,15 @@ internal fun FullPlayer(
                                 imageVector = PlayerIcons.Timer,
                                 contentDescription = null,
                                 tint = if (sleepActive) sky else sub,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = sleepText,
                                 color = if (sleepActive) sky else Color(0xFFF6F4FC),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                         }
 
@@ -492,7 +555,7 @@ internal fun FullPlayer(
                             onClick = { queueOpen = true },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
                             border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
                         ) {
@@ -500,15 +563,15 @@ internal fun FullPlayer(
                                 imageVector = PlayerIcons.QueueMusic,
                                 contentDescription = null,
                                 tint = sky,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "Очередь · ${state.items.size}",
                                 color = Color(0xFFF6F4FC),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                         }
                     }
@@ -526,7 +589,22 @@ internal fun FullPlayer(
             QueuePanel(
                 state = state,
                 player = player,
+                onStartTrackWave = onStartTrackWave,
                 onClose = { queueOpen = false }
+            )
+        }
+
+        // Full-screen synced Lyrics panel sliding up from the bottom
+        AnimatedVisibility(
+            visible = lyricsOpen,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            LyricsPanel(
+                state = state,
+                player = player,
+                onClose = { lyricsOpen = false }
             )
         }
     }

@@ -140,18 +140,27 @@ internal fun WaveScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        val isTrackWave = playerState.waveActive && !playerState.waveSeedLabel.isNullOrBlank()
                         Text(
-                            text = "Моя волна",
+                            text = if (isTrackWave) "Волна по треку" else "Моя волна",
                             color = Color(0xFFF6F4FC),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        val modeSubtitle = when (selectedMode) {
-                            WaveMode.ALL -> "Яндекс и VK вперемешку · бесконечный поток"
-                            WaveMode.YANDEX -> "Персональная станция Яндекс Музыки"
-                            WaveMode.VK -> "Аудио-микс VK Музыки"
+                        val modeSubtitle = when {
+                            isTrackWave -> playerState.waveSeedLabel.orEmpty()
+                            selectedMode == WaveMode.ALL -> "Яндекс и VK вперемешку · бесконечный поток"
+                            selectedMode == WaveMode.YANDEX -> "Персональная станция Яндекс Музыки"
+                            else -> "Аудио-микс VK Музыки"
                         }
-                        Text(modeSubtitle, color = sub, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+                        Text(
+                            text = modeSubtitle,
+                            color = if (isTrackWave) sky else sub,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
                     }
                     if (isThisWaveActive) {
                         IconButton(

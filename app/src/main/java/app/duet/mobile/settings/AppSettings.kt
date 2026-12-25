@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.duet.mobile.core.CoverCache
@@ -107,6 +108,10 @@ internal data class AppSettings(
     val recentSearches: List<String> = emptyList(),
     val notificationPermissionAsked: Boolean = false,
     val diagnosticsUnlocked: Boolean = false,
+    val historyEnabled: Boolean = true,
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckMs: Long = 0L,
+    val dismissedUpdateTag: String = "",
     // Playback section
     val normalizeVolume: Boolean = false,
     val loudnessTarget: LoudnessTarget = LoudnessTarget.STANDARD,
@@ -117,7 +122,8 @@ internal data class AppSettings(
     val softTransitionSec: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val skipSilence: Boolean = false,
-    val pauseOnDisconnect: Boolean = true
+    val pauseOnDisconnect: Boolean = true,
+    val autoRescueUnavailable: Boolean = false
 )
 
 private val RU_LOCALE: Locale = Locale.forLanguageTag("ru")
@@ -201,6 +207,10 @@ internal object AppSettingsStore {
     private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     private val KEY_NOTIF_PERM_ASKED = booleanPreferencesKey("notification_permission_asked")
     private val KEY_DIAGNOSTICS_UNLOCKED = booleanPreferencesKey("diagnostics_unlocked")
+    private val KEY_HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
+    private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+    private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+    private val KEY_DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
 
     private val KEY_NORMALIZE_VOLUME = booleanPreferencesKey("normalize_volume")
     private val KEY_LOUDNESS_TARGET = stringPreferencesKey("loudness_target")
@@ -212,6 +222,7 @@ internal object AppSettingsStore {
     private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     private val KEY_SKIP_SILENCE = booleanPreferencesKey("skip_silence")
     private val KEY_PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
+    private val KEY_AUTO_RESCUE_UNAVAILABLE = booleanPreferencesKey("auto_rescue_unavailable")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var dataStore: DataStore<Preferences>? = null
@@ -257,6 +268,10 @@ internal object AppSettingsStore {
                         recentSearches = decodeRecentSearches(prefs[KEY_RECENT_SEARCHES]),
                         notificationPermissionAsked = prefs[KEY_NOTIF_PERM_ASKED] ?: false,
                         diagnosticsUnlocked = prefs[KEY_DIAGNOSTICS_UNLOCKED] ?: false,
+                        historyEnabled = prefs[KEY_HISTORY_ENABLED] ?: true,
+                        autoCheckUpdates = prefs[KEY_AUTO_CHECK_UPDATES] ?: true,
+                        lastUpdateCheckMs = (prefs[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
+                        dismissedUpdateTag = prefs[KEY_DISMISSED_UPDATE_TAG].orEmpty(),
                         normalizeVolume = prefs[KEY_NORMALIZE_VOLUME] ?: false,
                         loudnessTarget = LoudnessTarget.fromName(prefs[KEY_LOUDNESS_TARGET]),
                         vkBalanceDb = (prefs[KEY_VK_BALANCE_DB] ?: 0f).coerceIn(-6f, 6f),
@@ -268,7 +283,8 @@ internal object AppSettingsStore {
                         playbackSpeed = prefs[KEY_PLAYBACK_SPEED]
                             ?.takeIf { it in PLAYBACK_SPEED_OPTIONS } ?: 1.0f,
                         skipSilence = prefs[KEY_SKIP_SILENCE] ?: false,
-                        pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true
+                        pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true,
+                        autoRescueUnavailable = prefs[KEY_AUTO_RESCUE_UNAVAILABLE] ?: false
                     )
                     _state.value = parsed
                     _loaded.value = true
@@ -304,6 +320,10 @@ internal object AppSettingsStore {
     fun clearRecentSearches() = update { it.remove(KEY_RECENT_SEARCHES) }
     fun markNotificationPermissionAsked() = update { it[KEY_NOTIF_PERM_ASKED] = true }
     fun setDiagnosticsUnlocked(unlocked: Boolean) = update { it[KEY_DIAGNOSTICS_UNLOCKED] = unlocked }
+    fun setHistoryEnabled(enabled: Boolean) = update { it[KEY_HISTORY_ENABLED] = enabled }
+    fun setAutoCheckUpdates(enabled: Boolean) = update { it[KEY_AUTO_CHECK_UPDATES] = enabled }
+    fun setLastUpdateCheckMs(ms: Long) = update { it[KEY_LAST_UPDATE_CHECK_MS] = ms.coerceAtLeast(0L) }
+    fun setDismissedUpdateTag(tag: String) = update { it[KEY_DISMISSED_UPDATE_TAG] = tag }
 
     fun setNormalizeVolume(enabled: Boolean) = update { it[KEY_NORMALIZE_VOLUME] = enabled }
     fun setLoudnessTarget(target: LoudnessTarget) = update { it[KEY_LOUDNESS_TARGET] = target.name }
@@ -346,6 +366,7 @@ internal object AppSettingsStore {
 
     fun setSkipSilence(enabled: Boolean) = update { it[KEY_SKIP_SILENCE] = enabled }
     fun setPauseOnDisconnect(enabled: Boolean) = update { it[KEY_PAUSE_ON_DISCONNECT] = enabled }
+    fun setAutoRescueUnavailable(enabled: Boolean) = update { it[KEY_AUTO_RESCUE_UNAVAILABLE] = enabled }
 
     fun resetAppSection() = update { prefs ->
         prefs.remove(KEY_NOTIFICATION_TAP)
@@ -356,6 +377,9 @@ internal object AppSettingsStore {
         prefs.remove(KEY_AUTO_SYNC)
         prefs.remove(KEY_COVER_LIMIT_MB)
         prefs.remove(KEY_RECENT_SEARCHES)
+        prefs.remove(KEY_HISTORY_ENABLED)
+        prefs.remove(KEY_AUTO_CHECK_UPDATES)
+        prefs.remove(KEY_DISMISSED_UPDATE_TAG)
     }
 
     fun resetPlaybackSection() = update { prefs ->
@@ -369,6 +393,7 @@ internal object AppSettingsStore {
         prefs.remove(KEY_PLAYBACK_SPEED)
         prefs.remove(KEY_SKIP_SILENCE)
         prefs.remove(KEY_PAUSE_ON_DISCONNECT)
+        prefs.remove(KEY_AUTO_RESCUE_UNAVAILABLE)
     }
 
     private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

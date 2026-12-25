@@ -44,6 +44,7 @@ import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.Samples
+import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.asMediaItem
 import app.duet.mobile.playback.startPlaylist
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,7 @@ import app.duet.mobile.sync.Collections
 import app.duet.mobile.ui.collection.DetailScreen
 import app.duet.mobile.ui.collection.PlaylistsView
 import app.duet.mobile.ui.library.Catalogue
+import app.duet.mobile.ui.library.HistoryView
 import app.duet.mobile.ui.player.FullPlayer
 import app.duet.mobile.ui.player.MiniPlayer
 import app.duet.mobile.ui.player.PlayerIcons
@@ -74,6 +76,8 @@ import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
 import app.duet.mobile.ui.theme.sub
 import app.duet.mobile.ui.wave.WaveScreen
+import app.duet.mobile.updates.UpdateManager
+import app.duet.mobile.updates.UpdateUiState
 
 private const val TAB_WAVE = 0
 private const val TAB_FAVORITES = 1
@@ -98,14 +102,24 @@ fun Duet(
 ) {
     val library by model.library.collectAsStateWithLifecycle()
     val playlistsState by model.playlists.collectAsStateWithLifecycle()
+    val historyRows by model.history.collectAsStateWithLifecycle()
     val searchState by model.search.collectAsStateWithLifecycle()
     val waveTuningState by model.waveTuning.collectAsStateWithLifecycle()
     val likeBusy by model.likeBusy.collectAsStateWithLifecycle()
     val appSettings by AppSettingsStore.state.collectAsStateWithLifecycle()
     val settingsLoaded by AppSettingsStore.loaded.collectAsStateWithLifecycle()
+    val updateState by UpdateManager.state.collectAsStateWithLifecycle()
     val connections by Sources.connections.collectAsStateWithLifecycle()
     val signing by Sources.signing.collectAsStateWithLifecycle()
     val connected = connections.filter { it.connected }.map { it.service }.toSet()
+
+    // Quietly check GitHub Releases once per 24h after startup settles.
+    LaunchedEffect(settingsLoaded, appSettings.autoCheckUpdates) {
+        if (settingsLoaded && appSettings.autoCheckUpdates) {
+            delay(5_000L)
+            UpdateManager.checkIfDue()
+        }
+    }
 
     // Cold launch respects the user's configured start tab (default "Избранное", index 1).
     var tab by rememberSaveable { mutableIntStateOf(appSettings.startTab.index) }
@@ -274,6 +288,49 @@ fun Duet(
         player.sendCustomCommand(PlaybackCommands.START_WAVE, PlaybackCommands.waveBundle(mode.name))
     }
 
+    fun startTrackWave(track: Track) {
+        if (player?.isConnected != true) {
+            toast("Плеер ещё подключается…")
+            return
+        }
+        if (track.source !in connected) {
+            toast("Подключите ${track.source.label} в «Настройках → Аккаунты»")
+            return
+        }
+        player.sendCustomCommand(
+            PlaybackCommands.START_TRACK_WAVE,
+            PlaybackCommands.trackWaveBundle(
+                serviceName = track.source.name,
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.duration,
+                coverUrl = track.coverUrl
+            )
+        )
+        toast("Запущена волна по треку «${track.title}»")
+    }
+
+    fun rescueAndPlay(track: Track) {
+        val other = if (track.source == Source.YANDEX) Source.VK else Source.YANDEX
+        if (other !in connected) {
+            toast("Подключите ${other.label} для автоподмены")
+            return
+        }
+        toast("Ищем копию в ${other.label}…")
+        uiScope.launch {
+            val twin = Sources.findTwinInOtherService(track)
+            if (twin != null) {
+                val item = twin.streamSource().asMediaItem()
+                TrackRescueRegistry.recordRescued(item.mediaId, twin)
+                startQueue(listOf(item), 0)
+                toast("Спасён из ${other.label}: ${twin.title}")
+            } else {
+                toast("Точная копия в ${other.label} не найдена")
+            }
+        }
+    }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = sky,
@@ -328,6 +385,7 @@ fun Duet(
                                     onPlayTracks = { tracks, idx, shuffled -> startTracks(tracks, idx, shuffled) },
                                     onPlayNext = ::enqueueNext,
                                     onAddToEnd = ::enqueueEnd,
+                                    onStartTrackWave = ::startTrackWave,
                                     onToggleLike = ::handleToggleLike
                                 )
                             } else {
@@ -338,6 +396,45 @@ fun Duet(
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(bottom = 6.dp)
                                     )
+                                }
+                                val availableRelease = (updateState as? UpdateUiState.Available)?.release
+                                    ?.takeIf { it.tagName != appSettings.dismissedUpdateTag }
+                                if (availableRelease != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp)
+                                            .background(sky.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Доступен Дуэт ${availableRelease.versionName}",
+                                                color = Color(0xFFF6F4FC),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text("Нажмите, чтобы скачать APK", color = sub, fontSize = 11.sp)
+                                        }
+                                        TextButton(
+                                            onClick = { AppSettingsStore.setDismissedUpdateTag(availableRelease.tagName) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text("Позже", color = sub, fontSize = 12.sp)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                UpdateManager.downloadAndInstall(context, availableRelease, ::toast)
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 36.dp)
+                                        ) {
+                                            Text("Обновить", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
                                 when (activeTab) {
                                     TAB_WAVE -> WaveScreen(
@@ -360,10 +457,10 @@ fun Duet(
                                     )
 
                                     TAB_FAVORITES -> {
-                                        val isSectionSyncing = if (favoritesSection == 0) {
-                                            library?.syncing == true
-                                        } else {
-                                            playlistsState.loading
+                                        val isSectionSyncing = when (favoritesSection) {
+                                            0 -> library?.syncing == true
+                                            1 -> playlistsState.loading
+                                            else -> false
                                         }
                                         var pullRefreshActive by remember(favoritesSection) { mutableStateOf(false) }
                                         LaunchedEffect(pullRefreshActive, isSectionSyncing) {
@@ -377,7 +474,7 @@ fun Duet(
                                         PullToRefreshBox(
                                             isRefreshing = pullRefreshActive,
                                             onRefresh = {
-                                                if (connected.isNotEmpty()) {
+                                                if (connected.isNotEmpty() && favoritesSection != 2) {
                                                     pullRefreshActive = true
                                                     if (favoritesSection == 0) model.refreshAll()
                                                     else model.loadPlaylists(force = true)
@@ -398,27 +495,36 @@ fun Duet(
                                             Column(Modifier.fillMaxSize()) {
                                                 Row(
                                                     Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    val tracksCount = library?.tracks?.size ?: 0
-                                                    val playlistsCount = playlistsState.items.size
-                                                    listOf("Треки", "Плейлисты").forEachIndexed { idx, label ->
-                                                        val selected = favoritesSection == idx
-                                                        val count = if (idx == 0) tracksCount else playlistsCount
-                                                        FilterChip(
-                                                            selected = selected,
-                                                            onClick = { favoritesSection = idx },
-                                                            label = {
-                                                                val suffix = if (count > 0) "  $count" else ""
-                                                                Text(label + suffix, color = if (selected) paper else sky)
-                                                            },
-                                                            shape = CircleShape,
-                                                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
-                                                        )
+                                                    Row(
+                                                        Modifier
+                                                            .weight(1f)
+                                                            .horizontalScroll(rememberScrollState()),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        val tracksCount = library?.tracks?.size ?: 0
+                                                        val playlistsCount = playlistsState.items.size
+                                                        val historyCount = historyRows.size
+                                                        listOf(
+                                                            "Треки" to tracksCount,
+                                                            "Плейлисты" to playlistsCount,
+                                                            "История" to historyCount
+                                                        ).forEachIndexed { idx, (label, count) ->
+                                                            val selected = favoritesSection == idx
+                                                            FilterChip(
+                                                                selected = selected,
+                                                                onClick = { favoritesSection = idx },
+                                                                label = {
+                                                                    val suffix = if (count > 0) "  $count" else ""
+                                                                    Text(label + suffix, color = if (selected) paper else sky)
+                                                                },
+                                                                shape = CircleShape,
+                                                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+                                                            )
+                                                        }
                                                     }
-                                                    Spacer(Modifier.weight(1f))
-                                                    if (connected.isNotEmpty()) {
+                                                    if (connected.isNotEmpty() && favoritesSection != 2) {
                                                         IconButton(
                                                             onClick = {
                                                                 if (favoritesSection == 0) model.refreshAll()
@@ -435,8 +541,8 @@ fun Duet(
                                                         }
                                                     }
                                                 }
-                                                if (favoritesSection == 0) {
-                                                    Catalogue(
+                                                when (favoritesSection) {
+                                                    0 -> Catalogue(
                                                         library = library,
                                                         query = query,
                                                         onQuery = { query = it },
@@ -453,18 +559,32 @@ fun Duet(
                                                         addToEnd = ::enqueueEnd,
                                                         unlike = ::handleToggleLike,
                                                         playShuffled = { tracks -> startTracks(tracks, 0, shuffled = true) },
+                                                        autoRescueEnabled = appSettings.autoRescueUnavailable,
+                                                        onRescueTrack = ::rescueAndPlay,
+                                                        onStartTrackWave = ::startTrackWave,
                                                         onOpenAccounts = ::openAccounts
                                                     ) { items, start ->
                                                         startQueue(items, start)
                                                     }
-                                                } else {
-                                                    PlaylistsView(
+                                                    1 -> PlaylistsView(
                                                         state = playlistsState,
                                                         filter = playlistFilter,
                                                         onFilter = { playlistFilter = it },
                                                         connected = connected,
                                                         onOpenAccounts = ::openAccounts,
                                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) }
+                                                    )
+                                                    else -> HistoryView(
+                                                        rows = historyRows,
+                                                        historyEnabled = appSettings.historyEnabled,
+                                                        connected = connected,
+                                                        activeMediaId = playerState.currentMediaId,
+                                                        isPlaying = playerState.playing,
+                                                        onTogglePlayPause = { togglePlayPause(player) },
+                                                        onPlayTracks = { tracks, idx -> startTracks(tracks, idx, shuffled = false) },
+                                                        onPlayNext = ::enqueueNext,
+                                                        onAddToEnd = ::enqueueEnd,
+                                                        onStartTrackWave = ::startTrackWave
                                                     )
                                                 }
                                             }
@@ -484,6 +604,7 @@ fun Duet(
                                         onPlayTracks = { tracks, idx -> startTracks(tracks, idx, shuffled = false) },
                                         onPlayNext = ::enqueueNext,
                                         onAddToEnd = ::enqueueEnd,
+                                        onStartTrackWave = ::startTrackWave,
                                         onToggleLike = ::handleToggleLike,
                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
                                         onOpenAlbum = { alb -> detail = CollectionDetail.Album(alb) },
@@ -499,6 +620,7 @@ fun Duet(
                                         appSettings = appSettings,
                                         connected = connected,
                                         queueTrackCount = playerState.items.size,
+                                        historyCount = historyRows.size,
                                         retry = model::retry,
                                         acceptMassDrop = model::acceptMassDrop,
                                         refreshService = model::refreshService,
@@ -509,6 +631,10 @@ fun Duet(
                                         onClearSearchHistory = {
                                             model.clearSearchHistory()
                                             toast("История поиска очищена")
+                                        },
+                                        onClearPlayHistory = {
+                                            model.clearHistory()
+                                            toast("История прослушиваний очищена")
                                         },
                                         onPlaySamples = ::playSamples,
                                         onShowToast = ::toast
@@ -575,6 +701,7 @@ fun Duet(
                         likeBusy = likeBusy,
                         onToggleLike = ::handleToggleLike,
                         onDislike = ::handleDislike,
+                        onStartTrackWave = ::startTrackWave,
                         keepScreenOn = appSettings.keepScreenOnInPlayer,
                         onCollapse = { playerExpanded = false }
                     )

@@ -81,6 +81,8 @@ import app.duet.mobile.ui.theme.rounded
 import app.duet.mobile.ui.theme.sky
 import app.duet.mobile.ui.theme.sub
 import app.duet.mobile.ui.theme.tint
+import app.duet.mobile.updates.UpdateManager
+import app.duet.mobile.updates.UpdateUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -138,11 +140,13 @@ internal fun SettingsScreen(
     appSettings: AppSettings,
     connected: Set<Source>,
     queueTrackCount: Int,
+    historyCount: Int,
     retry: (Source) -> Unit,
     acceptMassDrop: (Source) -> Unit,
     refreshService: (Source) -> Unit,
     onClearVkDisliked: () -> Unit,
     onClearSearchHistory: () -> Unit,
+    onClearPlayHistory: () -> Unit,
     onPlaySamples: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
@@ -186,7 +190,9 @@ internal fun SettingsScreen(
             AppSettingsContent(
                 settings = appSettings,
                 library = library,
+                historyCount = historyCount,
                 onClearSearchHistory = onClearSearchHistory,
+                onClearPlayHistory = onClearPlayHistory,
                 onOpenDiagnostics = { onSelectSection(SettingsSection.DIAGNOSTICS) },
                 onShowToast = onShowToast
             )
@@ -736,18 +742,22 @@ private fun AccountsSettingsContent(
 private fun AppSettingsContent(
     settings: AppSettings,
     library: Library?,
+    historyCount: Int,
     onClearSearchHistory: () -> Unit,
+    onClearPlayHistory: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uncensor by Sources.uncensorStatus.collectAsStateWithLifecycle()
+    val updateState by UpdateManager.state.collectAsStateWithLifecycle()
 
     var coverBytes by remember { mutableLongStateOf(0L) }
     var clearingCovers by remember { mutableStateOf(false) }
     var urlDialogOpen by remember { mutableStateOf(false) }
     var confirmResetOpen by remember { mutableStateOf(false) }
+    var confirmClearHistoryOpen by remember { mutableStateOf(false) }
     var versionTaps by remember { mutableIntStateOf(0) }
     var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
@@ -1082,10 +1092,211 @@ private fun AppSettingsContent(
                 Text("Очистить")
             }
         }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "История прослушиваний",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (historyCount == 0) "Записей пока нет · хранится только на телефоне"
+                    else "Записей: $historyCount · хранится только на телефоне",
+                    color = sub,
+                    fontSize = 12.sp
+                )
+            }
+            Switch(
+                checked = settings.historyEnabled,
+                onCheckedChange = { AppSettingsStore.setHistoryEnabled(it) }
+            )
+        }
+        if (historyCount > 0) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { confirmClearHistoryOpen = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("Очистить историю прослушиваний")
+            }
+        }
     }
 
-    // 5. О приложении и сброс
-    SettingsSectionCard(title = "О приложении") {
+    // 5. Обновления и о приложении
+    SettingsSectionCard(title = "Обновления и о приложении") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Проверять обновления автоматически",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Раз в сутки тихо проверять новые релизы на GitHub",
+                    color = sub,
+                    fontSize = 12.sp
+                )
+            }
+            Switch(
+                checked = settings.autoCheckUpdates,
+                onCheckedChange = { AppSettingsStore.setAutoCheckUpdates(it) }
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        when (val st = updateState) {
+            is UpdateUiState.Checking -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = sky)
+                    Text("Проверяем GitHub Releases…", color = sub, fontSize = 13.sp)
+                }
+            }
+
+            is UpdateUiState.Available -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(sky.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Доступно обновление ${st.release.versionName}",
+                        color = sky,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (st.release.notes.isNotBlank()) {
+                        Text(
+                            text = st.release.notes.take(360),
+                            color = Color(0xFFE6E4F0),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { UpdateManager.downloadAndInstall(context, st.release, onShowToast) },
+                            colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Text("Скачать и установить", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { UpdateManager.openReleasePage(context, st.release.htmlUrl, onShowToast) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("GitHub")
+                        }
+                    }
+                }
+            }
+
+            is UpdateUiState.Downloading -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(panel, RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val progressText = if (st.totalBytes > 0L) {
+                        "${formatBytes(st.bytesRead)} / ${formatBytes(st.totalBytes)}"
+                    } else {
+                        formatBytes(st.bytesRead)
+                    }
+                    Text(
+                        text = "Скачиваем ${st.release.versionName}: $progressText",
+                        color = Color(0xFFF6F4FC),
+                        fontSize = 13.sp
+                    )
+                    val p = st.progress
+                    if (p != null) {
+                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = sky)
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = sky)
+                    }
+                    OutlinedButton(
+                        onClick = { UpdateManager.cancelDownload() },
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    ) {
+                        Text("Отмена")
+                    }
+                }
+            }
+
+            is UpdateUiState.ReadyToInstall -> {
+                Button(
+                    onClick = { UpdateManager.launchInstaller(context, st.apkFile, onShowToast) },
+                    colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Установить ${st.release.versionName}", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            is UpdateUiState.UpToDate -> {
+                Text(
+                    text = "Установлена последняя версия (${BuildConfig.VERSION_NAME})",
+                    color = Color(0xFF8BE2A8),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                OutlinedButton(
+                    onClick = { UpdateManager.checkNow(manual = true) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Проверить обновления")
+                }
+            }
+
+            is UpdateUiState.Error -> {
+                Text(
+                    text = st.message,
+                    color = if (st.notFound) sub else gold,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                OutlinedButton(
+                    onClick = { UpdateManager.checkNow(manual = true) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Проверить снова")
+                }
+            }
+
+            UpdateUiState.Idle -> {
+                OutlinedButton(
+                    onClick = { UpdateManager.checkNow(manual = true) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Проверить обновления")
+                }
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1131,6 +1342,23 @@ private fun AppSettingsContent(
         ) {
             Text("Сбросить настройки раздела")
         }
+    }
+
+    if (confirmClearHistoryOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistoryOpen = false },
+            title = { Text("Очистить историю прослушиваний?") },
+            text = { Text("Удалятся все локальные записи прослушиваний и статистика. Избранное и очередь не затронутся.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearHistoryOpen = false
+                    onClearPlayHistory()
+                }) { Text("Очистить", color = Color(0xFFFF7A90)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistoryOpen = false }) { Text("Отмена") }
+            }
+        )
     }
 
     if (urlDialogOpen) {
@@ -1484,8 +1712,34 @@ private fun PlaybackSettingsContent(
         }
     }
 
-    // 4. Наушники, рекомендации и сброс
+    // 4. Наушники, автоподмена, рекомендации и сброс
     SettingsSectionCard(title = "Поведение") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Автоподмена недоступных треков",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Если песня недоступна или не открылась в одном сервисе, Дуэт поищет точную копию во втором подключённом сервисе (±5 с)",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.autoRescueUnavailable,
+                onCheckedChange = { AppSettingsStore.setAutoRescueUnavailable(it) }
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

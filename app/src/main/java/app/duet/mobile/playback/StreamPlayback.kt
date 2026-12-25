@@ -19,8 +19,11 @@ import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.itemService
 import app.duet.mobile.queue.previewId
 import app.duet.mobile.queue.vkId
+import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.Sources
 import app.duet.mobile.sources.yandex.YandexMusic
+import java.io.IOException
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun QueueSource.asMediaItem(): MediaItem = MediaItem.Builder()
@@ -47,11 +50,20 @@ fun QueueSource.asMediaItem(): MediaItem = MediaItem.Builder()
     }
     .build()
 
+internal data class StreamTrackMeta(
+    val title: String,
+    val artist: String,
+    val durationMs: Long
+)
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun audioSources(context: Context): MediaSource.Factory = audioSourcesWithCatalog(context).first
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun audioSourcesWithCatalog(context: Context): Pair<MediaSource.Factory, StreamCatalog> {
+internal fun audioSourcesWithCatalog(
+    context: Context,
+    metadataLookup: (String) -> StreamTrackMeta? = { null }
+): Pair<MediaSource.Factory, StreamCatalog> {
     val http = DefaultHttpDataSource.Factory()
         .setConnectTimeoutMs(10000)
         .setReadTimeoutMs(15000)
@@ -59,9 +71,9 @@ internal fun audioSourcesWithCatalog(context: Context): Pair<MediaSource.Factory
     val sources = DefaultDataSource.Factory(context, http)
     val catalog = StreamCatalog { key ->
         previewId(key)?.let { YandexMusic.url(it, preview = true) }
-        ?: fullId(key)?.let { Sources.resolveStream(Source.YANDEX,it) }
-        ?: vkId(key)?.let { Sources.resolveStream(Source.VK,it) }
-        ?: NetworkDemo.url(key)
+            ?: fullId(key)?.let { id -> resolveWithOptionalRescue(key, Source.YANDEX, id, metadataLookup) }
+            ?: vkId(key)?.let { id -> resolveWithOptionalRescue(key, Source.VK, id, metadataLookup) }
+            ?: NetworkDemo.url(key)
     }
     val resolver = ResolvingDataSource.Factory(sources) { request ->
         if (request.uri.scheme == "duet")
@@ -69,6 +81,29 @@ internal fun audioSourcesWithCatalog(context: Context): Pair<MediaSource.Factory
         else request
     }
     return FormatAwareFactory(DefaultMediaSourceFactory(resolver), sources, catalog) to catalog
+}
+
+private fun resolveWithOptionalRescue(
+    mediaKey: String,
+    service: Source,
+    nativeId: String,
+    metadataLookup: (String) -> StreamTrackMeta?
+): String {
+    return try {
+        Sources.resolveStream(service, nativeId)
+    } catch (e: SessionExpiredError) {
+        throw e
+    } catch (primaryError: IOException) {
+        if (!AppSettingsStore.state.value.autoRescueUnavailable) throw primaryError
+        val meta = metadataLookup(mediaKey) ?: throw primaryError
+        Sources.resolveRescueStreamBlocking(
+            mediaKey = mediaKey,
+            originalService = service,
+            title = meta.title,
+            artist = meta.artist,
+            durationMs = meta.durationMs
+        ) ?: throw primaryError
+    }
 }
 
 internal fun Player.startPlaylist(items: List<MediaItem>, start: Int) {

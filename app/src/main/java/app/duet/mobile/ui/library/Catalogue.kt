@@ -58,6 +58,9 @@ internal fun ColumnScope.Catalogue(
     addToEnd: (Track) -> Unit,
     unlike: (Track) -> Unit,
     playShuffled: (List<Track>) -> Unit,
+    autoRescueEnabled: Boolean,
+    onRescueTrack: (Track) -> Unit,
+    onStartTrackWave: (Track) -> Unit,
     onOpenAccounts: () -> Unit,
     play: (List<MediaItem>, Int) -> Unit
 ) {
@@ -219,6 +222,8 @@ internal fun ColumnScope.Catalogue(
         ) {
             items(results, key = { it.key }) { track ->
                 val playable = track.available
+                val otherService = if (track.source == Source.YANDEX) Source.VK else Source.YANDEX
+                val canRescue = !playable && autoRescueEnabled && otherService in connected
                 val canPlay = playable && (track.source == Source.YANDEX || track.source in connected)
                 val canQueue = playable && track.source in connected
                 val isCurrent = isTrackActive(track, activeMediaId)
@@ -230,9 +235,13 @@ internal fun ColumnScope.Catalogue(
                         .clip(rounded)
                         .background(if (isCurrent) sky.copy(alpha = 0.14f) else Color.Transparent)
                         .then(
-                            if (canPlay || isCurrent) Modifier.clickable {
+                            if (canPlay || isCurrent || canRescue) Modifier.clickable {
                                 focus.clearFocus()
-                                if (isCurrent) onTogglePlayPause() else pending = track
+                                when {
+                                    isCurrent -> onTogglePlayPause()
+                                    canRescue -> onRescueTrack(track)
+                                    else -> pending = track
+                                }
                             } else Modifier
                         )
                         .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -243,7 +252,7 @@ internal fun ColumnScope.Catalogue(
                         source = track.source,
                         size = 44.dp,
                         cornerRadius = 12.dp,
-                        enabled = playable,
+                        enabled = playable || canRescue,
                         showSourceBadge = true,
                         label = if (!playable) "Недоступен: ${track.title}" else null
                     )
@@ -261,10 +270,15 @@ internal fun ColumnScope.Catalogue(
                             color = when {
                                 isCurrent -> sky
                                 playable -> Color.Unspecified
+                                canRescue -> Color(0xFFD5D2E3)
                                 else -> sub.copy(alpha = 0.65f)
                             }
                         )
                         val subText = when {
+                            canRescue -> listOfNotNull(
+                                track.artist.ifBlank { null },
+                                "Найти в ${otherService.label}"
+                            ).joinToString(" · ")
                             !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
                             isCurrent -> listOfNotNull(
                                 if (isPlaying) "Играет" else "На паузе",
@@ -276,6 +290,7 @@ internal fun ColumnScope.Catalogue(
                             text = subText,
                             color = when {
                                 isCurrent -> sky.copy(alpha = 0.85f)
+                                canRescue -> gold.copy(alpha = 0.9f)
                                 playable -> sub
                                 else -> sub.copy(alpha = 0.5f)
                             },
@@ -306,6 +321,15 @@ internal fun ColumnScope.Catalogue(
                                 DropdownMenuItem(
                                     text = { Text("Добавить в конец очереди") },
                                     onClick = { menuOpen = false; addToEnd(track) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Волна по треку") },
+                                    onClick = { menuOpen = false; onStartTrackWave(track) }
+                                )
+                            } else if (canRescue) {
+                                DropdownMenuItem(
+                                    text = { Text("Найти и играть из ${otherService.label}") },
+                                    onClick = { menuOpen = false; onRescueTrack(track) }
                                 )
                             }
                             DropdownMenuItem(

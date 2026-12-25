@@ -16,7 +16,7 @@ class LibraryDatabaseTest {
         val name = "test-library-${UUID.randomUUID()}.db"
         fun phase(run: LibraryScenarios.() -> Unit) {
             val db = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
             try { LibraryScenarios(db.library()).run() } finally { db.close() }
         }
@@ -53,9 +53,9 @@ class LibraryDatabaseTest {
                 legacy.close()
             }
 
-            // Open with Room v4 + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 and verify v1 library survived.
+            // Open with Room v5 + MIGRATION_1_2..4_5 and verify v1 library survived and history works.
             val db1 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
             try {
                 assertEquals(
@@ -77,13 +77,25 @@ class LibraryDatabaseTest {
                     QueueSnapshot(items, 486, 0L, ownerY.key, ownerV.key, 1000L, repeatMode = 2, shuffleEnabled = true, originalItems = items.reversed())
                 )
                 db1.queue().updatePosition(486, 103_000L, 2000L)
+                db1.history().recordAndTrim(
+                    PlayHistoryRow(
+                        mediaKey = "yandex/777",
+                        service = Source.YANDEX.name,
+                        trackId = "777",
+                        title = "Сохранённый",
+                        artist = "Исполнитель",
+                        durationMs = 180_000L,
+                        listenedMs = 95_000L,
+                        playedAtMs = 3000L
+                    )
+                )
             } finally {
                 db1.close()
             }
 
             // Reopen after simulated restart and verify full 3000-item snapshot, position 1:43, covers, repeat, and shuffle.
             val db2 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
             try {
                 val vkSaved = db2.library().read(ownerV)!!

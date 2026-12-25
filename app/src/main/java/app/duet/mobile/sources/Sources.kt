@@ -11,7 +11,11 @@ import app.duet.mobile.core.WaveTuning
 import app.duet.mobile.core.weave
 import app.duet.mobile.database.FetchedLibrary
 import app.duet.mobile.database.LibraryOwner
+import app.duet.mobile.diagnostics.DiagnosticsLog
+import app.duet.mobile.lyrics.TrackLyrics
 import app.duet.mobile.playback.LoudnessCatalog
+import app.duet.mobile.playback.TrackRescueRegistry
+import app.duet.mobile.playback.pickTwinTrack
 import app.duet.mobile.security.AccountHintStore
 import app.duet.mobile.security.AndroidSessionKey
 import app.duet.mobile.security.Secrets
@@ -94,6 +98,8 @@ internal interface MusicSource {
     suspend fun setLiked(track: Track, liked: Boolean, existingCopy: Track? = null): Track = track
     suspend fun dislike(track: Track, existingCopy: Track? = null) {}
     suspend fun wave(afterNativeId: String? = null): List<Track> = emptyList()
+    suspend fun trackWave(seedNativeId: String, afterNativeId: String? = null): List<Track> = emptyList()
+    suspend fun lyrics(nativeId: String): TrackLyrics? = null
     suspend fun waveTuning(): WaveTuning? = null
     suspend fun setWaveTuning(changes: Map<String, String>): Boolean = false
     suspend fun waveFeedback(event: WaveFeedbackEvent, trackId: String? = null, playedSeconds: Int? = null) {}
@@ -314,6 +320,77 @@ internal object Sources {
         val source = source(service)
         if (!source.isConnected()) throw IOException("${service.label}: нет подключения")
         return source.streamUrl(nativeId)
+    }
+
+    /**
+     * Find an exact twin of [track] in [targetService] (±5s duration match).
+     * Never throws; returns null when disconnected or not found.
+     */
+    suspend fun findTwinInService(track: Track, targetService: Source): Track? {
+        val target = source(targetService)
+        if (!target.isConnected()) return null
+        val query = "${track.artist} ${track.title}".trim()
+        if (query.isEmpty()) return null
+        return try {
+            val res = target.search(query)
+            pickTwinTrack(track.title, track.artist, track.duration, res.tracks)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Find an exact twin in the opposite connected service (for manual tap on unavailable track). */
+    suspend fun findTwinInOtherService(track: Track): Track? {
+        val other = if (track.source == Source.YANDEX) Source.VK else Source.YANDEX
+        return findTwinInService(track, other)
+    }
+
+    /**
+     * Blocking fallback invoked on Media3 loader thread when primary stream fails and
+     * `autoRescueUnavailable` is enabled. Looks up an exact twin (±5s) in the other connected service.
+     */
+    fun resolveRescueStreamBlocking(
+        mediaKey: String,
+        originalService: Source,
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): String? {
+        val other = if (originalService == Source.YANDEX) Source.VK else Source.YANDEX
+        val otherSource = source(other)
+        if (!otherSource.isConnected()) return null
+
+        // Reuse cached twin if we already found one for this mediaKey.
+        TrackRescueRegistry.twinFor(mediaKey)?.takeIf { it.source == other }?.let { cachedTwin ->
+            return runCatching { otherSource.streamUrl(cachedTwin.id) }.getOrNull()
+        }
+
+        if (TrackRescueRegistry.isRecentMiss(mediaKey)) return null
+        val query = "$artist $title".trim()
+        if (query.isEmpty()) return null
+
+        val twin = runCatching {
+            kotlinx.coroutines.runBlocking {
+                val found = otherSource.search(query)
+                pickTwinTrack(title, artist, durationMs, found.tracks)
+            }
+        }.getOrNull()
+
+        if (twin == null) {
+            TrackRescueRegistry.recordMiss(mediaKey)
+            return null
+        }
+
+        val url = runCatching { otherSource.streamUrl(twin.id) }.getOrNull()
+        if (url != null) {
+            TrackRescueRegistry.recordRescued(mediaKey, twin)
+            DiagnosticsLog.record("RESCUE", "Rescued ${originalService.name}->${other.name}")
+        } else {
+            TrackRescueRegistry.recordMiss(mediaKey)
+        }
+        return url
     }
 
     /** Search across all connected services in parallel, keeping results if one service fails. */

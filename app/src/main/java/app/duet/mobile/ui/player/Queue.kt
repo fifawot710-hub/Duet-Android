@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
+import app.duet.mobile.core.Track
 import app.duet.mobile.queue.itemService
 import app.duet.mobile.ui.components.CoverArt
 import app.duet.mobile.ui.theme.panel
@@ -76,7 +77,8 @@ internal fun QueuePanel(
     state: PlayerUiState,
     player: MediaController?,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStartTrackWave: (Track) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -423,6 +425,16 @@ internal fun QueuePanel(
                                         Icon(Icons.Default.MoreVert, "Действия с очередью", tint = sub)
                                     }
                                     DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                                        val rowTrack = state.toTrack(item)
+                                        if (rowTrack != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Волна по треку") },
+                                                onClick = {
+                                                    rowMenuOpen = false
+                                                    onStartTrackWave(rowTrack)
+                                                }
+                                            )
+                                        }
                                         if (i != state.index && i != state.index + 1) {
                                             DropdownMenuItem(
                                                 text = { Text("Играть следующим") },

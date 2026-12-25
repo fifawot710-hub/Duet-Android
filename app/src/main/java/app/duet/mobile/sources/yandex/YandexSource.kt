@@ -8,6 +8,7 @@ import app.duet.mobile.core.WaveFeedbackEvent
 import app.duet.mobile.core.WaveTuning
 import app.duet.mobile.database.FetchedLibrary
 import app.duet.mobile.database.LibraryOwner
+import app.duet.mobile.lyrics.TrackLyrics
 import app.duet.mobile.playback.LoudnessCatalog
 import app.duet.mobile.playback.TrackLoudness
 import app.duet.mobile.security.AccountHint
@@ -47,6 +48,7 @@ internal class YandexSource(
     private var lastRevision: Long? = null
     private var cachedPlaylists: Pair<Long, List<PlaylistItem>>? = null
     @Volatile private var waveBatchId: String? = null
+    @Volatile private var waveStationId: String = "user:onyourwave"
     /** A read already under way; a second caller waits on it instead of starting its own. */
     @Volatile private var likedInFlight: Deferred<FetchedLibrary>? = null
 
@@ -94,6 +96,7 @@ internal class YandexSource(
         lastRevision = null
         cachedPlaylists = null
         waveBatchId = null
+        waveStationId = "user:onyourwave"
         account = null
     }
 
@@ -214,8 +217,22 @@ internal class YandexSource(
     override suspend fun wave(afterNativeId: String?): List<Track> {
         val (currentApi, _) = require()
         val batch = withContext(Dispatchers.IO) { currentApi.wave(afterNativeId) }
+        waveStationId = "user:onyourwave"
         waveBatchId = batch.batchId
         return batch.tracks.map(::toDomain)
+    }
+
+    override suspend fun trackWave(seedNativeId: String, afterNativeId: String?): List<Track> {
+        val (currentApi, _) = require()
+        val batch = withContext(Dispatchers.IO) { currentApi.trackWave(seedNativeId, afterNativeId) }
+        waveStationId = "track:$seedNativeId"
+        waveBatchId = batch.batchId
+        return batch.tracks.map(::toDomain)
+    }
+
+    override suspend fun lyrics(nativeId: String): TrackLyrics? {
+        val currentApi = api ?: return null
+        return withContext(Dispatchers.IO) { currentApi.lyrics(nativeId) }
     }
 
     override suspend fun waveTuning(): WaveTuning? {
@@ -233,8 +250,9 @@ internal class YandexSource(
 
     override suspend fun waveFeedback(event: WaveFeedbackEvent, trackId: String?, playedSeconds: Int?) {
         val currentApi = api ?: return
+        val station = waveStationId
         withContext(Dispatchers.IO) {
-            currentApi.rotorFeedback(waveBatchId, event.wire, trackId, playedSeconds)
+            currentApi.rotorFeedback(waveBatchId, event.wire, trackId, playedSeconds, stationId = station)
         }
     }
 

@@ -53,6 +53,7 @@ internal fun DetailScreen(
     onPlayTracks: (List<Track>, Int, Boolean) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToEnd: (Track) -> Unit,
+    onStartTrackWave: (Track) -> Unit,
     onToggleLike: (Track) -> Unit
 ) {
     BackHandler { onBack() }
@@ -292,6 +293,10 @@ internal fun DetailScreen(
                                 DropdownMenuItem(
                                     text = { Text("Добавить в конец очереди") },
                                     onClick = { menuOpen = false; onAddToEnd(track) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Волна по треку") },
+                                    onClick = { menuOpen = false; onStartTrackWave(track) }
                                 )
                             }
                         }

@@ -13,6 +13,8 @@ import app.duet.mobile.core.orEmpty
 import app.duet.mobile.core.text
 import app.duet.mobile.database.FetchedLibrary
 import app.duet.mobile.database.LibraryOwner
+import app.duet.mobile.lyrics.LyricsSource
+import app.duet.mobile.lyrics.TrackLyrics
 import app.duet.mobile.security.AccountHint
 import app.duet.mobile.security.AccountHintStore
 import app.duet.mobile.security.Secrets
@@ -362,6 +364,50 @@ internal class VkSource(
         return array.objects()
             .mapNotNull(::mapRawAudio)
             .filter { it.available && it.id !in rejected }
+    }
+
+    /** Track-seeded infinite radio for VK via `audio.getRecommendations`. */
+    override suspend fun trackWave(seedNativeId: String, afterNativeId: String?): List<Track> {
+        val current = client ?: throw SessionExpiredError(Source.VK)
+        val target = afterNativeId?.takeIf { it.isNotBlank() } ?: seedNativeId
+        val items = withContext(Dispatchers.IO) {
+            current.request(
+                "audio.getRecommendations",
+                encodeForm("target_audio" to target, "count" to "25")
+            ).optJSONObject("response")?.optJSONArray("items") ?: JSONArray()
+        }
+        val rejected = disliked.snapshot()
+        return items.objects()
+            .mapNotNull(::mapRawAudio)
+            .filter { it.available && it.id !in rejected }
+    }
+
+    override suspend fun lyrics(nativeId: String): TrackLyrics? {
+        val current = client ?: return null
+        val parts = nativeId.split('_')
+        if (parts.size < 2) return null
+        val audioId = "${parts[0]}_${parts[1]}"
+        return runCatching {
+            withContext(Dispatchers.IO) {
+                val resp = current.request("audio.getLyrics", encodeForm("audio_id" to audioId))
+                    .optJSONObject("response")
+                val lyricsObj = resp?.optJSONObject("lyrics")
+                val textLines = lyricsObj?.optJSONArray("text")
+                val text = if (textLines != null && textLines.length() > 0) {
+                    buildString {
+                        for (i in 0 until textLines.length()) {
+                            val line = textLines.optString(i, "")
+                            if (i > 0) append('\n')
+                            append(line)
+                        }
+                    }.trim()
+                } else {
+                    resp?.optString("text", "")?.trim().orEmpty()
+                }
+                if (text.isNotEmpty()) TrackLyrics(text = text, lines = emptyList(), source = LyricsSource.VK)
+                else null
+            }
+        }.getOrNull()
     }
 
     fun discardStreamHint(nativeId: String) {

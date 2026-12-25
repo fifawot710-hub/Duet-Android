@@ -2,6 +2,7 @@ package app.duet.mobile.ui.player
 
 import android.os.Bundle
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -9,6 +10,7 @@ import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
 import app.duet.mobile.playback.PlaybackCommands
+import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.playbackMessage
 import app.duet.mobile.queue.fullId
 import app.duet.mobile.queue.itemService
@@ -136,6 +138,8 @@ internal class PlayerUiState(
     val waveMode: WaveMode,
     val waveLoading: Boolean,
     val waveError: String?,
+    val waveSeedLabel: String?,
+    val rescuedFrom: Source?,
     val errorMessage: String?,
     private val coverLookup: Map<String, String>
 ) {
@@ -195,6 +199,9 @@ internal fun rememberPlayerUiState(
     val waveMode = WaveMode.fromName(sessionExtras.getString(PlaybackCommands.EXTRA_WAVE_MODE))
     val waveLoading = sessionExtras.getBoolean(PlaybackCommands.EXTRA_WAVE_LOADING, false)
     val waveError = sessionExtras.getString(PlaybackCommands.EXTRA_WAVE_ERROR)?.ifBlank { null }
+    val waveSeedLabel = sessionExtras.getString(PlaybackCommands.EXTRA_WAVE_SEED_LABEL)?.ifBlank { null }
+    val rescuedMap by TrackRescueRegistry.rescued.collectAsStateWithLifecycle()
+    val rescuedFrom = items.getOrNull(index)?.mediaId?.let { rescuedMap[it] }
     var sleepRemainingMs by remember(sleepEndMs) {
         mutableLongStateOf((sleepEndMs - System.currentTimeMillis()).coerceAtLeast(0L))
     }
@@ -259,6 +266,8 @@ internal fun rememberPlayerUiState(
         waveMode = waveMode,
         waveLoading = waveLoading,
         waveError = waveError,
+        waveSeedLabel = waveSeedLabel,
+        rescuedFrom = rescuedFrom,
         errorMessage = errorMessage,
         coverLookup = coverLookup
     )

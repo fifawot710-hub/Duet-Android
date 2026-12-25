@@ -17,6 +17,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import app.duet.mobile.core.Track
 import app.duet.mobile.queue.itemService
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "libraries", primaryKeys = ["service", "owner"])
 internal data class LibraryRow(
@@ -89,6 +90,25 @@ internal data class QueueOriginalItemRow(
     val artist: String,
     val durationMs: Long,
     val coverUrl: String? = null
+)
+
+@Entity(
+    tableName = "play_history",
+    indices = [Index(value = ["playedAtMs"])]
+)
+internal data class PlayHistoryRow(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val mediaKey: String,
+    val service: String,
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+    val listenedMs: Long,
+    val coverUrl: String? = null,
+    val playedAtMs: Long,
+    val origin: String = "LIBRARY",
+    val rescuedFrom: String? = null
 )
 
 @Dao
@@ -249,6 +269,36 @@ internal abstract class QueueDao : QueueStore {
     }
 }
 
+@Dao
+internal abstract class HistoryDao {
+    @Insert
+    abstract fun insert(row: PlayHistoryRow): Long
+
+    @Query("SELECT * FROM play_history ORDER BY playedAtMs DESC LIMIT :limit")
+    abstract fun observeRecent(limit: Int = 250): Flow<List<PlayHistoryRow>>
+
+    @Query("SELECT * FROM play_history ORDER BY playedAtMs DESC LIMIT 5000")
+    abstract fun observeAll(): Flow<List<PlayHistoryRow>>
+
+    @Query("SELECT COUNT(*) FROM play_history")
+    abstract fun observeCount(): Flow<Int>
+
+    @Query("DELETE FROM play_history")
+    abstract fun clearAll()
+
+    @Query(
+        "DELETE FROM play_history WHERE id NOT IN " +
+            "(SELECT id FROM play_history ORDER BY playedAtMs DESC LIMIT :keepLimit)"
+    )
+    abstract fun trimOld(keepLimit: Int = 5000)
+
+    @Transaction
+    open fun recordAndTrim(row: PlayHistoryRow, keepLimit: Int = 5000) {
+        insert(row)
+        trimOld(keepLimit)
+    }
+}
+
 internal val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -284,21 +334,52 @@ internal val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+internal val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `play_history` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`mediaKey` TEXT NOT NULL, " +
+                "`service` TEXT NOT NULL, " +
+                "`trackId` TEXT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`artist` TEXT NOT NULL, " +
+                "`durationMs` INTEGER NOT NULL, " +
+                "`listenedMs` INTEGER NOT NULL, " +
+                "`coverUrl` TEXT, " +
+                "`playedAtMs` INTEGER NOT NULL, " +
+                "`origin` TEXT NOT NULL, " +
+                "`rescuedFrom` TEXT)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_play_history_playedAtMs` ON `play_history` (`playedAtMs`)"
+        )
+    }
+}
+
 @Database(
-    entities = [LibraryRow::class, LikedRow::class, QueueStateRow::class, QueueItemRow::class, QueueOriginalItemRow::class],
-    version = 4,
+    entities = [
+        LibraryRow::class,
+        LikedRow::class,
+        QueueStateRow::class,
+        QueueItemRow::class,
+        QueueOriginalItemRow::class,
+        PlayHistoryRow::class
+    ],
+    version = 5,
     exportSchema = true
 )
 internal abstract class LibraryDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
     abstract fun queue(): QueueDao
+    abstract fun history(): HistoryDao
 
     companion object {
         @Volatile private var instance: LibraryDatabase? = null
 
         fun open(context: Context): LibraryDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, LibraryDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }

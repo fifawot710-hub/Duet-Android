@@ -73,6 +73,7 @@ internal fun SearchScreen(
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToEnd: (Track) -> Unit,
+    onStartTrackWave: (Track) -> Unit,
     onToggleLike: (Track) -> Unit,
     onOpenPlaylist: (PlaylistItem) -> Unit,
     onOpenAlbum: (AlbumItem) -> Unit,
@@ -367,6 +368,10 @@ internal fun SearchScreen(
                                 DropdownMenuItem(
                                     text = { Text("Добавить в конец очереди") },
                                     onClick = { menuOpen = false; onAddToEnd(track) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Волна по треку") },
+                                    onClick = { menuOpen = false; onStartTrackWave(track) }
                                 )
                             }
                         }

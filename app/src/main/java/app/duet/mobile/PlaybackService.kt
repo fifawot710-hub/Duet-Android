@@ -13,17 +13,21 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import app.duet.mobile.core.Source
+import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
 import app.duet.mobile.database.LibraryDatabase
 import app.duet.mobile.database.PersistedQueueItem
 import app.duet.mobile.diagnostics.AudioDiagnostics
 import app.duet.mobile.diagnostics.DiagnosticsLog
 import app.duet.mobile.playback.AudioEffectsController
+import app.duet.mobile.playback.HistoryTracker
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.PlaybackRecovery
 import app.duet.mobile.playback.SleepTimerController
 import app.duet.mobile.playback.SleepTimerState
 import app.duet.mobile.playback.StreamCatalog
+import app.duet.mobile.playback.StreamTrackMeta
+import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.WaveEngine
 import app.duet.mobile.playback.WaveStatus
 import app.duet.mobile.playback.asMediaItem
@@ -49,6 +53,7 @@ import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.Sources
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -65,13 +70,16 @@ class PlaybackService : MediaSessionService() {
     private lateinit var persistence: QueueStateController
     private lateinit var sleepTimer: SleepTimerController
     private lateinit var waveEngine: WaveEngine
+    private lateinit var historyTracker: HistoryTracker
     private lateinit var catalog: StreamCatalog
     private lateinit var persistenceListener: Player.Listener
     private val serviceScope = MainScope()
     private val audioEffects = AudioEffectsController()
+    private val queueMeta = ConcurrentHashMap<String, StreamTrackMeta>()
     private var prefetchJob: Job? = null
     private var waveJob: Job? = null
     private var fadeJob: Job? = null
+    private var historyTickJob: Job? = null
     private var loudnessFetchJob: Job? = null
     private var baseTrackVolume: Float = 1f
     private var fadeMultiplier: Float = 1f
@@ -83,7 +91,7 @@ class PlaybackService : MediaSessionService() {
         // The process may start here, without the screens: the sessions have to be attached either way.
         Sources.init(applicationContext)
         AppSettingsStore.init(applicationContext)
-        val (mediaSources, streamCatalog) = audioSourcesWithCatalog(this)
+        val (mediaSources, streamCatalog) = audioSourcesWithCatalog(this) { key -> queueMeta[key] }
         catalog = streamCatalog
         val player = ExoPlayer.Builder(this)
             .setUseLazyPreparation(true)
@@ -143,10 +151,36 @@ class PlaybackService : MediaSessionService() {
             },
             sendYandexFeedback = { event, trackId, playedSec ->
                 Sources.yandex.waveFeedback(event, trackId, playedSec)
+            },
+            fetchYandexTrackWave = { seedId, afterId ->
+                try {
+                    Sources.yandex.trackWave(seedId, afterId)
+                } catch (e: SessionExpiredError) {
+                    Sources.markExpired(Source.YANDEX)
+                    throw e
+                }
+            },
+            fetchVkTrackWave = { seedId, afterId ->
+                try {
+                    Sources.vk.trackWave(seedId, afterId)
+                } catch (e: SessionExpiredError) {
+                    Sources.markExpired(Source.VK)
+                    throw e
+                }
+            }
+        )
+        val db = LibraryDatabase.open(applicationContext)
+        val historyDao = db.history()
+        historyTracker = HistoryTracker(
+            isEnabled = { AppSettingsStore.state.value.historyEnabled },
+            onCommit = { row ->
+                serviceScope.launch(Dispatchers.IO) {
+                    runCatching { historyDao.recordAndTrim(row) }
+                }
             }
         )
         persistence = QueueStateController(
-            store = LibraryDatabase.open(applicationContext).queue(),
+            store = db.queue(),
             player = port,
             scope = serviceScope,
             onStorageFailure = { Log.w("DuetQueue", "Queue storage write failed") },
@@ -156,6 +190,7 @@ class PlaybackService : MediaSessionService() {
         persistenceListener = object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    refreshQueueMeta(player)
                     persistence.onTimelineChanged()
                     schedulePrefetch(player)
                 }
@@ -172,6 +207,7 @@ class PlaybackService : MediaSessionService() {
                 fadeInActive = autoEnded && softSec > 0
                 fadeMultiplier = if (fadeInActive) 0.05f else 1f
                 applyAudioSettings(player, AppSettingsStore.state.value)
+                syncHistoryTrack(player, mediaItem)
                 persistence.onMediaItemTransition()
                 schedulePrefetch(player)
                 if (waveEngine.status.active) {
@@ -196,6 +232,9 @@ class PlaybackService : MediaSessionService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     sleepTimer.onTrackEndedAuto()
+                    historyTracker.flushCurrent()
+                } else if (playbackState == Player.STATE_READY) {
+                    syncHistoryTrack(player, player.currentMediaItem)
                 }
             }
             override fun onRepeatModeChanged(repeatMode: Int) {
@@ -216,12 +255,19 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 waveEngine.onPlayingChanged(isPlaying)
+                if (isPlaying) syncHistoryTrack(player, player.currentMediaItem)
+                historyTracker.onPlayingChanged(isPlaying)
+                updateHistoryHeartbeat(player)
                 persistence.onPlayingChanged(isPlaying)
                 updateFadeLoop(player)
                 if (isPlaying) schedulePrefetch(player)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!playWhenReady) persistence.onPlayingChanged(false)
+                if (!playWhenReady) {
+                    historyTracker.onPlayingChanged(false)
+                    updateHistoryHeartbeat(player)
+                    persistence.onPlayingChanged(false)
+                }
             }
         }
         player.addListener(persistenceListener)
@@ -237,6 +283,7 @@ class PlaybackService : MediaSessionService() {
                     .add(PlaybackCommands.RESET_SHUFFLE)
                     .add(PlaybackCommands.SET_SLEEP_TIMER)
                     .add(PlaybackCommands.START_WAVE)
+                    .add(PlaybackCommands.START_TRACK_WAVE)
                     .add(PlaybackCommands.STOP_WAVE)
                     .add(PlaybackCommands.WAVE_TUNING_CHANGED)
                     .build()
@@ -267,6 +314,21 @@ class PlaybackService : MediaSessionService() {
                     PlaybackCommands.ACTION_START_WAVE -> {
                         val mode = WaveMode.fromName(args.getString(PlaybackCommands.ARG_WAVE_MODE))
                         startWave(player, mode)
+                    }
+                    PlaybackCommands.ACTION_START_TRACK_WAVE -> {
+                        val svc = runCatching {
+                            Source.valueOf(args.getString(PlaybackCommands.ARG_SEED_SERVICE).orEmpty())
+                        }.getOrNull()
+                        val id = args.getString(PlaybackCommands.ARG_SEED_ID).orEmpty()
+                        val title = args.getString(PlaybackCommands.ARG_SEED_TITLE).orEmpty()
+                        val artist = args.getString(PlaybackCommands.ARG_SEED_ARTIST).orEmpty()
+                        val duration = args.getLong(PlaybackCommands.ARG_SEED_DURATION, 0L)
+                        val cover = args.getString(PlaybackCommands.ARG_SEED_COVER)
+                        if (svc != null && id.isNotBlank()) {
+                            runCatching { Track(svc, id, title, artist, duration, coverUrl = cover) }
+                                .getOrNull()
+                                ?.let { startTrackWave(player, it) }
+                        }
                     }
                     PlaybackCommands.ACTION_STOP_WAVE -> {
                         waveJob?.cancel()
@@ -310,6 +372,7 @@ class PlaybackService : MediaSessionService() {
                     recovery.reset()
                     disconnected.forEach {
                         catalog.clearService(it)
+                        TrackRescueRegistry.clearForService(it)
                         waveEngine.onServiceDisconnected(it)
                     }
                     player.dropServices(disconnected)
@@ -327,6 +390,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             Sources.disconnected.collect { service ->
                 catalog.clearService(service)
+                TrackRescueRegistry.clearForService(service)
                 persistence.onServiceDisconnected(service)
             }
         }
@@ -531,7 +595,12 @@ class PlaybackService : MediaSessionService() {
     private fun startWave(player: Player, mode: WaveMode) {
         waveJob?.cancel()
         waveJob = serviceScope.launch {
-            publishSessionExtras(overrideWaveLoading = true, overrideWaveMode = mode, overrideWaveError = null)
+            publishSessionExtras(
+                overrideWaveLoading = true,
+                overrideWaveMode = mode,
+                overrideWaveError = null,
+                overrideWaveSeedLabel = ""
+            )
             try {
                 val tracks = waveEngine.start(mode)
                 val items = tracks.map { it.streamSource().asMediaItem() }
@@ -549,6 +618,115 @@ class PlaybackService : MediaSessionService() {
                 // Error already stored in waveEngine.status
             } finally {
                 publishSessionExtras()
+            }
+        }
+    }
+
+    private fun startTrackWave(player: Player, seed: Track) {
+        waveJob?.cancel()
+        val mode = if (seed.source == Source.YANDEX) WaveMode.YANDEX else WaveMode.VK
+        val label = listOf(seed.artist.trim(), seed.title.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" — ")
+            .ifEmpty { seed.title }
+        waveJob = serviceScope.launch {
+            publishSessionExtras(
+                overrideWaveLoading = true,
+                overrideWaveMode = mode,
+                overrideWaveError = null,
+                overrideWaveSeedLabel = label
+            )
+            try {
+                val followUp = waveEngine.startTrackWave(seed)
+                val seedItem = seed.streamSource().asMediaItem()
+                val followUpItems = followUp.map { it.streamSource().asMediaItem() }
+                val currentId = player.currentMediaItem?.mediaId
+                if (currentId == seedItem.mediaId && player.mediaItemCount > 0) {
+                    // Seed track is already active: keep it playing seamlessly and replace upcoming queue.
+                    val curIdx = player.currentMediaItemIndex.coerceIn(0, player.mediaItemCount - 1)
+                    if (curIdx + 1 < player.mediaItemCount) {
+                        player.removeMediaItems(curIdx + 1, player.mediaItemCount)
+                    }
+                    if (followUpItems.isNotEmpty()) {
+                        player.addMediaItems(followUpItems)
+                    }
+                    persistence.resetShuffle()
+                    if (!player.isPlaying) {
+                        player.prepare()
+                        player.play()
+                    }
+                    waveEngine.onTrackTransition(seedItem.mediaId, autoEnded = false)
+                    schedulePrefetch(player)
+                } else {
+                    val allItems = listOf(seedItem) + followUpItems
+                    persistence.resetShuffle()
+                    player.setMediaItems(allItems, 0, 0L)
+                    player.prepare()
+                    player.play()
+                    waveEngine.onTrackTransition(allItems[0].mediaId, autoEnded = false)
+                    schedulePrefetch(player)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Error already stored in waveEngine.status
+            } finally {
+                publishSessionExtras()
+            }
+        }
+    }
+
+    private fun refreshQueueMeta(player: Player) {
+        val count = player.mediaItemCount
+        if (count == 0) return
+        if (queueMeta.size > 4000) queueMeta.clear()
+        for (i in 0 until count) {
+            val item = player.getMediaItemAt(i)
+            val key = item.mediaId
+            if (key.isBlank()) continue
+            val title = item.mediaMetadata.title?.toString().orEmpty()
+            val artist = item.mediaMetadata.artist?.toString().orEmpty()
+            val dur = item.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
+            if (title.isNotEmpty()) {
+                queueMeta[key] = StreamTrackMeta(title, artist, dur)
+            }
+        }
+    }
+
+    private fun syncHistoryTrack(player: Player, mediaItem: MediaItem?) {
+        if (!::historyTracker.isInitialized) return
+        val key = mediaItem?.mediaId
+        if (key.isNullOrBlank()) {
+            historyTracker.onTrackChanged(null)
+            return
+        }
+        val title = mediaItem.mediaMetadata.title?.toString().orEmpty()
+        val artist = mediaItem.mediaMetadata.artist?.toString().orEmpty()
+        val metaDur = mediaItem.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
+        val dur = player.duration.takeIf { it > 0L } ?: metaDur
+        val cover = mediaItem.mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }
+        val origin = when {
+            waveEngine.status.active && waveEngine.status.seedTrackKey != null -> "TRACK_WAVE"
+            waveEngine.status.active -> "WAVE"
+            else -> "LIBRARY"
+        }
+        val rescuedFrom = TrackRescueRegistry.rescuedFrom(key)
+        historyTracker.onTrackChanged(
+            HistoryTracker.fromMedia(key, title, artist, dur, cover, origin, rescuedFrom)
+        )
+    }
+
+    private fun updateHistoryHeartbeat(player: Player) {
+        if (!player.isPlaying) {
+            historyTickJob?.cancel()
+            historyTickJob = null
+            return
+        }
+        if (historyTickJob?.isActive == true) return
+        historyTickJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
+                delay(5_000L)
+                historyTracker.onHeartbeat()
             }
         }
     }
@@ -605,7 +783,8 @@ class PlaybackService : MediaSessionService() {
     private fun publishSessionExtras(
         overrideWaveLoading: Boolean? = null,
         overrideWaveMode: WaveMode? = null,
-        overrideWaveError: String? = null
+        overrideWaveError: String? = null,
+        overrideWaveSeedLabel: String? = null
     ) {
         if (!::session.isInitialized) return
         val sleep: SleepTimerState = if (::sleepTimer.isInitialized) sleepTimer.state else SleepTimerState()
@@ -619,10 +798,12 @@ class PlaybackService : MediaSessionService() {
             putString(PlaybackCommands.EXTRA_WAVE_MODE, (overrideWaveMode ?: wave.mode).name)
             putBoolean(PlaybackCommands.EXTRA_WAVE_LOADING, overrideWaveLoading ?: wave.loading)
             putString(PlaybackCommands.EXTRA_WAVE_ERROR, overrideWaveError ?: wave.error.orEmpty())
+            putString(PlaybackCommands.EXTRA_WAVE_SEED_LABEL, overrideWaveSeedLabel ?: wave.seedLabel.orEmpty())
         })
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (::historyTracker.isInitialized) historyTracker.flushCurrent()
         persistence.flushOnStop()
         super.onTaskRemoved(rootIntent)
     }
@@ -634,9 +815,11 @@ class PlaybackService : MediaSessionService() {
         prefetchJob?.cancel()
         waveJob?.cancel()
         fadeJob?.cancel()
+        historyTickJob?.cancel()
         loudnessFetchJob?.cancel()
         audioEffects.release()
         sleepTimer.cancel()
+        if (::historyTracker.isInitialized) historyTracker.flushCurrent()
         persistence.flushOnStop()
         session.player.removeListener(persistenceListener)
         session.player.removeListener(recovery)
