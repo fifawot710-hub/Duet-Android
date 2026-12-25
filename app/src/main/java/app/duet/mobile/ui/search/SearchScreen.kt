@@ -1,0 +1,524 @@
+package app.duet.mobile.ui.search
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.duet.mobile.core.AlbumItem
+import app.duet.mobile.core.ArtistItem
+import app.duet.mobile.core.PlaylistItem
+import app.duet.mobile.core.SearchCategory
+import app.duet.mobile.core.Source
+import app.duet.mobile.core.Track
+import app.duet.mobile.core.clock
+import app.duet.mobile.core.filteredByService
+import app.duet.mobile.sync.SearchUiState
+import app.duet.mobile.ui.collection.trackCountLabel
+import app.duet.mobile.ui.components.CoverArt
+import app.duet.mobile.ui.player.PlayerIcons
+import app.duet.mobile.ui.player.isTrackActive
+import app.duet.mobile.ui.theme.gold
+import app.duet.mobile.ui.theme.panel
+import app.duet.mobile.ui.theme.paper
+import app.duet.mobile.ui.theme.rounded
+import app.duet.mobile.ui.theme.sky
+import app.duet.mobile.ui.theme.sub
+import app.duet.mobile.ui.theme.tint
+import kotlinx.coroutines.delay
+
+private const val PREVIEW_TRACKS_COUNT = 6
+
+/**
+ * Global search across Yandex Music and VK Music:
+ * - Double filter row at top (result category + service)
+ * - 4 distinct sections in strict order: Tracks -> Playlists -> Albums -> Artists
+ * - Heart (like) button directly on track rows
+ */
+@Composable
+internal fun SearchScreen(
+    state: SearchUiState,
+    connected: Set<Source>,
+    activeMediaId: String?,
+    isPlaying: Boolean,
+    onTogglePlayPause: () -> Unit,
+    isLiked: (Track) -> Boolean,
+    likeBusy: Set<String>,
+    onQueryChange: (String) -> Unit,
+    onSearch: (String) -> Unit,
+    onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToEnd: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onOpenPlaylist: (PlaylistItem) -> Unit,
+    onOpenAlbum: (AlbumItem) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit,
+    onOpenAccounts: () -> Unit
+) {
+    val focus = LocalFocusManager.current
+    var category by rememberSaveable { mutableStateOf(SearchCategory.ALL) }
+    var serviceFilter by rememberSaveable { mutableStateOf<Source?>(null) }
+
+    // Auto-search shortly after the user stops typing (skip if already queried for this text).
+    LaunchedEffect(state.query, state.lastQueried) {
+        val trimmed = state.query.trim()
+        if (trimmed.length >= 2 && trimmed != state.lastQueried) {
+            delay(450)
+            onSearch(trimmed)
+        }
+    }
+
+    val filtered = remember(state.result, serviceFilter) {
+        state.result.filteredByService(serviceFilter)
+    }
+
+    TextField(
+        value = state.query,
+        onValueChange = { onQueryChange(it) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        trailingIcon = {
+            if (state.query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Default.Close, "Очистить поиск")
+                }
+            }
+        },
+        placeholder = { Text("Треки, плейлисты, альбомы, артисты", color = sub) },
+        shape = rounded,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            focus.clearFocus()
+            onSearch(state.query)
+        }),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = panel,
+            unfocusedContainerColor = panel,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        )
+    )
+
+    Spacer(Modifier.height(6.dp))
+
+    // Filter row 1: result category
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SearchCategory.entries.forEach { cat ->
+            val count = when (cat) {
+                SearchCategory.ALL -> null
+                SearchCategory.TRACKS -> filtered.tracks.size
+                SearchCategory.PLAYLISTS -> filtered.playlists.size
+                SearchCategory.ALBUMS -> filtered.albums.size
+                SearchCategory.ARTISTS -> filtered.artists.size
+            }
+            val label = if (state.searched && count != null) "${cat.label}  $count" else cat.label
+            FilterChip(
+                selected = category == cat,
+                onClick = { category = cat; focus.clearFocus() },
+                label = { Text(label, color = if (category == cat) paper else sky) },
+                shape = CircleShape,
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+            )
+        }
+    }
+
+    // Filter row 2: music service
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(null, Source.YANDEX, Source.VK).forEach { s ->
+            val color = s?.tint ?: sky
+            FilterChip(
+                selected = serviceFilter == s,
+                onClick = { serviceFilter = s; focus.clearFocus() },
+                label = { Text(s?.label ?: "Все сервисы", color = if (serviceFilter == s) paper else color) },
+                shape = CircleShape,
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = color)
+            )
+        }
+    }
+
+    if (state.loading) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(2.dp))
+    }
+
+    if (connected.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Подключите Яндекс или VK в «Настройках → Аккаунты», чтобы искать музыку по каталогам.",
+                color = sub,
+                fontSize = 14.sp
+            )
+            OutlinedButton(
+                onClick = onOpenAccounts,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Подключить аккаунты", color = sky)
+            }
+        }
+        return
+    }
+
+    if (state.query.isBlank() && !state.searched) {
+        Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+            Text(
+                "Введите название песни, исполнителя, альбома или плейлиста.",
+                color = sub,
+                fontSize = 14.sp
+            )
+            if (state.recent.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("НЕДАВНИЕ ЗАПРОСЫ", color = sub, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.recent.forEach { item ->
+                        AssistChip(
+                            onClick = { focus.clearFocus(); onSearch(item) },
+                            label = { Text(item) }
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    filtered.errors.values.forEach { err ->
+        Text(err, color = gold, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+    }
+
+    val showTracks = category == SearchCategory.ALL || category == SearchCategory.TRACKS
+    val showPlaylists = category == SearchCategory.ALL || category == SearchCategory.PLAYLISTS
+    val showAlbums = category == SearchCategory.ALL || category == SearchCategory.ALBUMS
+    val showArtists = category == SearchCategory.ALL || category == SearchCategory.ARTISTS
+
+    val shownTracks = if (category == SearchCategory.ALL) {
+        filtered.tracks.take(PREVIEW_TRACKS_COUNT)
+    } else filtered.tracks
+    val playableTracks = remember(filtered.tracks) { filtered.tracks.filter { it.available } }
+
+    val visibleEmpty = (!showTracks || shownTracks.isEmpty()) &&
+        (!showPlaylists || filtered.playlists.isEmpty()) &&
+        (!showAlbums || filtered.albums.isEmpty()) &&
+        (!showArtists || filtered.artists.isEmpty())
+
+    if (!state.loading && state.searched && visibleEmpty) {
+        Text("Ничего не найдено", color = sub, fontSize = 15.sp, modifier = Modifier.padding(top = 18.dp))
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 14.dp)
+    ) {
+        // 1. ТРЕКИ
+        if (showTracks && shownTracks.isNotEmpty()) {
+            item(key = "sec-tracks") {
+                SectionHeader(
+                    title = "Треки",
+                    count = filtered.tracks.size,
+                    actionLabel = if (category == SearchCategory.ALL && filtered.tracks.size > PREVIEW_TRACKS_COUNT) {
+                        "Все (${filtered.tracks.size})"
+                    } else null,
+                    onAction = { category = SearchCategory.TRACKS }
+                )
+            }
+            itemsIndexed(shownTracks, key = { i, t -> "tr:$i:${t.key}" }) { _, track ->
+                val playable = track.available
+                val isCurrent = isTrackActive(track, activeMediaId)
+                val liked = isLiked(track)
+                val busy = track.key in likeBusy
+                var menuOpen by remember(track.key) { mutableStateOf(false) }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rounded)
+                        .background(if (isCurrent) sky.copy(alpha = 0.14f) else Color.Transparent)
+                        .then(if (playable || isCurrent) Modifier.clickable {
+                            focus.clearFocus()
+                            if (isCurrent) {
+                                onTogglePlayPause()
+                            } else {
+                                val idx = playableTracks.indexOfFirst { it.key == track.key }.coerceAtLeast(0)
+                                onPlayTracks(playableTracks, idx)
+                            }
+                        } else Modifier)
+                        .padding(vertical = 7.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArt(
+                        coverUrl = track.coverUrl,
+                        source = track.source,
+                        size = 44.dp,
+                        cornerRadius = 10.dp,
+                        enabled = playable,
+                        showSourceBadge = true
+                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        val titlePrefix = when {
+                            isCurrent && isPlaying -> "▶ "
+                            isCurrent -> "⏸ "
+                            else -> ""
+                        }
+                        Text(
+                            text = titlePrefix + track.title,
+                            color = when {
+                                isCurrent -> sky
+                                playable -> Color(0xFFF6F4FC)
+                                else -> sub.copy(alpha = 0.65f)
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subLine = when {
+                            !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
+                            isCurrent -> listOfNotNull(
+                                if (isPlaying) "Играет" else "На паузе",
+                                track.artist.ifBlank { null }
+                            ).joinToString(" · ")
+                            else -> track.artist
+                        }
+                        Text(
+                            text = subLine,
+                            color = when {
+                                isCurrent -> sky.copy(alpha = 0.85f)
+                                playable -> sub
+                                else -> sub.copy(alpha = 0.5f)
+                            },
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = clock(track.duration),
+                        color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
+                        fontSize = 12.sp
+                    )
+                    IconButton(
+                        onClick = { focus.clearFocus(); onToggleLike(track) },
+                        enabled = !busy,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                            }
+                    ) {
+                        Icon(
+                            imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
+                            contentDescription = null,
+                            tint = if (liked) Color(0xFFFF5C8A) else sub,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (playable) {
+                        Box {
+                            IconButton(
+                                onClick = { focus.clearFocus(); menuOpen = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Играть следующим") },
+                                    onClick = { menuOpen = false; onPlayNext(track) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Добавить в конец очереди") },
+                                    onClick = { menuOpen = false; onAddToEnd(track) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. ПЛЕЙЛИСТЫ
+        if (showPlaylists && filtered.playlists.isNotEmpty()) {
+            item(key = "sec-playlists") {
+                SectionHeader("Плейлисты", filtered.playlists.size)
+            }
+            itemsIndexed(filtered.playlists, key = { i, pl -> "pl:$i:${pl.key}" }) { _, pl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rounded)
+                        .clickable { focus.clearFocus(); onOpenPlaylist(pl) }
+                        .padding(vertical = 7.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArt(
+                        coverUrl = pl.coverUrl,
+                        source = pl.source,
+                        size = 50.dp,
+                        cornerRadius = 10.dp,
+                        showSourceBadge = true
+                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            text = pl.title,
+                            color = Color(0xFFF6F4FC),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val info = buildList {
+                            add(pl.source.label)
+                            if (pl.trackCount > 0) add(trackCountLabel(pl.trackCount))
+                            pl.subtitle?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }.joinToString(" · ")
+                        Text(info, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // 3. АЛЬБОМЫ
+        if (showAlbums && filtered.albums.isNotEmpty()) {
+            item(key = "sec-albums") {
+                SectionHeader("Альбомы", filtered.albums.size)
+            }
+            itemsIndexed(filtered.albums, key = { i, alb -> "alb:$i:${alb.key}" }) { _, alb ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rounded)
+                        .clickable { focus.clearFocus(); onOpenAlbum(alb) }
+                        .padding(vertical = 7.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArt(
+                        coverUrl = alb.coverUrl,
+                        source = alb.source,
+                        size = 50.dp,
+                        cornerRadius = 10.dp,
+                        showSourceBadge = true
+                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            text = alb.title,
+                            color = Color(0xFFF6F4FC),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val info = listOfNotNull(
+                            alb.artist.takeIf { it.isNotBlank() },
+                            alb.year?.toString(),
+                            alb.source.label
+                        ).joinToString(" · ")
+                        Text(info, color = sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // 4. ИСПОЛНИТЕЛИ
+        if (showArtists && filtered.artists.isNotEmpty()) {
+            item(key = "sec-artists") {
+                SectionHeader("Исполнители", filtered.artists.size)
+            }
+            itemsIndexed(filtered.artists, key = { i, art -> "art:$i:${art.key}" }) { _, art ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rounded)
+                        .clickable { focus.clearFocus(); onOpenArtist(art) }
+                        .padding(vertical = 7.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverArt(
+                        coverUrl = art.coverUrl,
+                        source = art.source,
+                        size = 48.dp,
+                        cornerRadius = 24.dp,
+                        showSourceBadge = true
+                    )
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(
+                            text = art.name,
+                            color = Color(0xFFF6F4FC),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(art.source.label, color = sub, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    count: Int,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = Color(0xFFF6F4FC),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionLabel, color = sky, fontSize = 13.sp)
+            }
+        } else {
+            Text(count.toString(), color = sub, fontSize = 13.sp)
+        }
+    }
+}

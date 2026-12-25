@@ -1,0 +1,52 @@
+# Build & IDE
+/.gradle/
+/.kotlin/
+**/build/
+.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+*.log
+*.tmp
+*.bak
+*.swp
+outputs/
+
+# Local config, secrets & signing keys
+/local.properties
+/keystore.properties
+google-services.json
+secrets.json
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
+.env
+.env.*
+*.env
+
+# Python / Node local environments
+.venv/
+venv/
+env/
+__pycache__/
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local agent & workspace notes
+/AGENTS.md
+/GEMINI.md
+/HANDOFF.md
+/chat.md
+.claude/
+.codex/
+.cursor/

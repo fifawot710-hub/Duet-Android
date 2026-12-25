@@ -1,0 +1,695 @@
+package app.duet.mobile
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Bundle
+import android.util.Log
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import app.duet.mobile.core.Source
+import app.duet.mobile.core.WaveMode
+import app.duet.mobile.database.LibraryDatabase
+import app.duet.mobile.database.PersistedQueueItem
+import app.duet.mobile.diagnostics.AudioDiagnostics
+import app.duet.mobile.diagnostics.DiagnosticsLog
+import app.duet.mobile.playback.AudioEffectsController
+import app.duet.mobile.playback.PlaybackCommands
+import app.duet.mobile.playback.PlaybackRecovery
+import app.duet.mobile.playback.SleepTimerController
+import app.duet.mobile.playback.SleepTimerState
+import app.duet.mobile.playback.StreamCatalog
+import app.duet.mobile.playback.WaveEngine
+import app.duet.mobile.playback.WaveStatus
+import app.duet.mobile.playback.asMediaItem
+import app.duet.mobile.playback.audioSourcesWithCatalog
+import app.duet.mobile.playback.computeNormalizationGainDb
+import app.duet.mobile.playback.computeSoftFadeMultiplier
+import app.duet.mobile.playback.dbToLinearGain
+import app.duet.mobile.playback.dropServices
+import app.duet.mobile.queue.QueueContent
+import app.duet.mobile.queue.QueuePlayerPort
+import app.duet.mobile.queue.QueueStateController
+import app.duet.mobile.queue.fullId
+import app.duet.mobile.queue.itemService
+import app.duet.mobile.queue.nextPrefetchIndex
+import app.duet.mobile.queue.previewId
+import app.duet.mobile.queue.shuffleQueue
+import app.duet.mobile.queue.streamSource
+import app.duet.mobile.queue.unshuffleQueue
+import app.duet.mobile.queue.vkId
+import app.duet.mobile.settings.AppSettings
+import app.duet.mobile.settings.AppSettingsStore
+import app.duet.mobile.sources.SessionExpiredError
+import app.duet.mobile.sources.Sources
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private lateinit var session: MediaSession
+    private lateinit var recovery: PlaybackRecovery
+    private lateinit var persistence: QueueStateController
+    private lateinit var sleepTimer: SleepTimerController
+    private lateinit var waveEngine: WaveEngine
+    private lateinit var catalog: StreamCatalog
+    private lateinit var persistenceListener: Player.Listener
+    private val serviceScope = MainScope()
+    private val audioEffects = AudioEffectsController()
+    private var prefetchJob: Job? = null
+    private var waveJob: Job? = null
+    private var fadeJob: Job? = null
+    private var loudnessFetchJob: Job? = null
+    private var baseTrackVolume: Float = 1f
+    private var fadeMultiplier: Float = 1f
+    private var fadeInActive: Boolean = false
+    private var lastOffloadEnabled: Boolean? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        // The process may start here, without the screens: the sessions have to be attached either way.
+        Sources.init(applicationContext)
+        AppSettingsStore.init(applicationContext)
+        val (mediaSources, streamCatalog) = audioSourcesWithCatalog(this)
+        catalog = streamCatalog
+        val player = ExoPlayer.Builder(this)
+            .setUseLazyPreparation(true)
+            .setMediaSourceFactory(mediaSources)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(AppSettingsStore.state.value.pauseOnDisconnect)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        applyAudioSettings(player, AppSettingsStore.state.value)
+        if (BuildConfig.DEBUG) player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                Log.i("DuetCheck", "playing=$isPlaying index=${player.currentMediaItemIndex}")
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                Log.i("DuetCheck", "transition=${player.currentMediaItemIndex} reason=$reason")
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e("DuetCheck", error.errorCodeName)
+            }
+        })
+        val network = getSystemService(ConnectivityManager::class.java)
+        recovery = PlaybackRecovery(player, online = {
+            network?.getNetworkCapabilities(network.activeNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }, invalidate = { key ->
+            catalog.invalidate(key)
+            fullId(key)?.let { Sources.yandex.markUncensorFailed(it) }
+            vkId(key)?.let { Sources.vk.discardStreamHint(it) }
+        })
+        player.addListener(recovery)
+
+        val port = ExoQueuePort(player)
+        sleepTimer = SleepTimerController(
+            scope = serviceScope,
+            onPause = { player.pause() },
+            onStateChanged = { publishSessionExtras() }
+        )
+        waveEngine = WaveEngine(
+            connectedServices = {
+                Sources.connections.value.filter { it.connected }.map { it.service }.toSet()
+            },
+            fetchYandex = { afterId ->
+                try {
+                    Sources.yandex.wave(afterId)
+                } catch (e: SessionExpiredError) {
+                    Sources.markExpired(Source.YANDEX)
+                    throw e
+                }
+            },
+            fetchVk = {
+                try {
+                    Sources.vk.wave()
+                } catch (e: SessionExpiredError) {
+                    Sources.markExpired(Source.VK)
+                    throw e
+                }
+            },
+            sendYandexFeedback = { event, trackId, playedSec ->
+                Sources.yandex.waveFeedback(event, trackId, playedSec)
+            }
+        )
+        persistence = QueueStateController(
+            store = LibraryDatabase.open(applicationContext).queue(),
+            player = port,
+            scope = serviceScope,
+            onStorageFailure = { Log.w("DuetQueue", "Queue storage write failed") },
+            onShuffleChanged = { publishSessionExtras() }
+        )
+
+        persistenceListener = object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    persistence.onTimelineChanged()
+                    schedulePrefetch(player)
+                }
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val autoEnded = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                if (autoEnded) {
+                    sleepTimer.onTrackEndedAuto()
+                }
+                val key = mediaItem?.mediaId
+                val srcLabel = key?.let(::itemService)?.name ?: if (key != null) "SAMPLE" else "NONE"
+                DiagnosticsLog.record("PLAYER", "Transition source=$srcLabel reason=$reason")
+                val softSec = AppSettingsStore.state.value.softTransitionSec
+                fadeInActive = autoEnded && softSec > 0
+                fadeMultiplier = if (fadeInActive) 0.05f else 1f
+                applyAudioSettings(player, AppSettingsStore.state.value)
+                persistence.onMediaItemTransition()
+                schedulePrefetch(player)
+                if (waveEngine.status.active) {
+                    waveEngine.onPlayingChanged(player.isPlaying)
+                    val mediaId = mediaItem?.mediaId
+                    serviceScope.launch {
+                        waveEngine.onTrackTransition(mediaId, autoEnded)
+                    }
+                    maybeRefillWave(player)
+                }
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                val key = player.currentMediaItem?.mediaId
+                val srcLabel = key?.let(::itemService)?.name ?: "OTHER"
+                DiagnosticsLog.record("PLAYER", "Error ${error.errorCodeName} source=$srcLabel")
+            }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                DiagnosticsLog.record("AUDIO", "AudioSession=$audioSessionId")
+                audioEffects.attachSession(audioSessionId)
+                applyAudioSettings(player, AppSettingsStore.state.value)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    sleepTimer.onTrackEndedAuto()
+                }
+            }
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                persistence.onRepeatModeChanged(repeatMode)
+                schedulePrefetch(player)
+            }
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    fadeInActive = false
+                    fadeMultiplier = 1f
+                    player.volume = baseTrackVolume
+                    persistence.onPositionSeek()
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                waveEngine.onPlayingChanged(isPlaying)
+                persistence.onPlayingChanged(isPlaying)
+                updateFadeLoop(player)
+                if (isPlaying) schedulePrefetch(player)
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) persistence.onPlayingChanged(false)
+            }
+        }
+        player.addListener(persistenceListener)
+
+        val callback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val commands = base.availableSessionCommands.buildUpon()
+                    .add(PlaybackCommands.TOGGLE_SHUFFLE)
+                    .add(PlaybackCommands.RESET_SHUFFLE)
+                    .add(PlaybackCommands.SET_SLEEP_TIMER)
+                    .add(PlaybackCommands.START_WAVE)
+                    .add(PlaybackCommands.STOP_WAVE)
+                    .add(PlaybackCommands.WAVE_TUNING_CHANGED)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .setAvailablePlayerCommands(base.availablePlayerCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                when (customCommand.customAction) {
+                    PlaybackCommands.ACTION_TOGGLE_SHUFFLE -> toggleShuffle(player, port)
+                    PlaybackCommands.ACTION_RESET_SHUFFLE -> persistence.resetShuffle()
+                    PlaybackCommands.ACTION_SET_SLEEP_TIMER -> {
+                        val afterTrack = args.getBoolean(PlaybackCommands.ARG_SLEEP_AFTER_TRACK, false)
+                        val minutes = args.getInt(PlaybackCommands.ARG_SLEEP_MINUTES, 0)
+                        when {
+                            afterTrack -> sleepTimer.setAfterTrack()
+                            minutes > 0 -> sleepTimer.setMinutes(minutes)
+                            else -> sleepTimer.cancel()
+                        }
+                    }
+                    PlaybackCommands.ACTION_START_WAVE -> {
+                        val mode = WaveMode.fromName(args.getString(PlaybackCommands.ARG_WAVE_MODE))
+                        startWave(player, mode)
+                    }
+                    PlaybackCommands.ACTION_STOP_WAVE -> {
+                        waveJob?.cancel()
+                        waveEngine.stop()
+                        publishSessionExtras()
+                    }
+                    PlaybackCommands.ACTION_WAVE_TUNING_CHANGED -> {
+                        refreshWaveAfterTuning(player)
+                    }
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
+        }
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivity)
+            .setCallback(callback)
+            .build()
+        publishSessionExtras()
+
+        serviceScope.launch {
+            var before = emptySet<Source>()
+            combine(Sources.connections, Sources.initialized) { state, initialized ->
+                state to initialized
+            }.collect { (state, initialized) ->
+                val now = state.filter { it.connected }.map { it.service }.toSet()
+                val disconnected = before - now
+                if (disconnected.isNotEmpty()) {
+                    recovery.reset()
+                    disconnected.forEach {
+                        catalog.clearService(it)
+                        waveEngine.onServiceDisconnected(it)
+                    }
+                    player.dropServices(disconnected)
+                    disconnected.forEach { persistence.onServiceDisconnected(it) }
+                    publishSessionExtras()
+                }
+                before = now
+                val owners = state.mapNotNull { conn ->
+                    val owner = conn.account?.libraryOwner
+                    if (conn.connected && owner != null) conn.service to owner else null
+                }.toMap()
+                persistence.onSessionsUpdated(owners, initialized)
+            }
+        }
+        serviceScope.launch {
+            Sources.disconnected.collect { service ->
+                catalog.clearService(service)
+                persistence.onServiceDisconnected(service)
+            }
+        }
+        serviceScope.launch {
+            AppSettingsStore.state.collect { settings ->
+                applyAudioSettings(player, settings)
+            }
+        }
+    }
+
+    private fun applyAudioSettings(player: ExoPlayer, settings: AppSettings) {
+        if (kotlin.math.abs(player.playbackParameters.speed - settings.playbackSpeed) > 0.005f) {
+            player.setPlaybackSpeed(settings.playbackSpeed)
+        }
+        if (player.skipSilenceEnabled != settings.skipSilence) {
+            player.skipSilenceEnabled = settings.skipSilence
+        }
+        player.setHandleAudioBecomingNoisy(settings.pauseOnDisconnect)
+
+        val currentKey = player.currentMediaItem?.mediaId
+        val activeService = currentKey?.let(::itemService)
+        val activeYaId = currentKey?.let { fullId(it) ?: previewId(it) }
+        val activeR128 = activeYaId?.let { Sources.loudness.get(it) }
+        val gainDb = if (!settings.normalizeVolume || currentKey == null) {
+            loudnessFetchJob?.cancel()
+            0f
+        } else {
+            if (activeService == Source.YANDEX && activeYaId != null && activeR128 == null) {
+                loudnessFetchJob?.cancel()
+                loudnessFetchJob = serviceScope.launch(Dispatchers.IO) {
+                    val fetched = Sources.yandex.ensureLoudness(activeYaId)
+                    if (fetched != null) {
+                        serviceScope.launch {
+                            if (player.currentMediaItem?.mediaId == currentKey) {
+                                applyAudioSettings(player, AppSettingsStore.state.value)
+                            }
+                        }
+                    }
+                }
+            }
+            computeNormalizationGainDb(
+                service = activeService,
+                targetLufs = settings.loudnessTarget.lufs,
+                yandexR128 = activeR128,
+                vkBalanceDb = settings.vkBalanceDb,
+                allowBoost = audioEffects.supportsBoost
+            )
+        }
+
+        val boostDb = if (gainDb > 0.05f && audioEffects.supportsBoost) gainDb else 0f
+        baseTrackVolume = if (gainDb < -0.05f) dbToLinearGain(gainDb).coerceIn(0.05f, 1f) else 1f
+
+        val needSoftwareAudio = settings.eqEnabled ||
+            settings.skipSilence ||
+            kotlin.math.abs(settings.playbackSpeed - 1.0f) > 0.01f ||
+            boostDb > 0.05f
+        val offloadEnabled = !needSoftwareAudio
+        if (lastOffloadEnabled != offloadEnabled) {
+            lastOffloadEnabled = offloadEnabled
+            DiagnosticsLog.record("AUDIO", "AudioOffload=${if (offloadEnabled) "ON" else "OFF"}")
+            val mode = if (offloadEnabled) {
+                TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+            } else {
+                TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+            }
+            val offload = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(mode)
+                .setIsGaplessSupportRequired(false)
+                .setIsSpeedChangeSupportRequired(false)
+                .build()
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setAudioOffloadPreferences(offload)
+                .build()
+        }
+
+        if (player.audioSessionId > 0) {
+            audioEffects.attachSession(player.audioSessionId)
+        }
+        audioEffects.configure(
+            eqEnabled = settings.eqEnabled,
+            eqBandsDb = settings.eqBandsDb,
+            boostDb = boostDb
+        )
+
+        if (settings.softTransitionSec <= 0) {
+            fadeInActive = false
+            fadeMultiplier = 1f
+        }
+        val finalVolume = (baseTrackVolume * fadeMultiplier).coerceIn(0f, 1f)
+        player.volume = finalVolume
+        DiagnosticsLog.updateAudio(
+            AudioDiagnostics(
+                activeSource = activeService,
+                isSample = currentKey != null && activeService == null,
+                audioSessionId = player.audioSessionId,
+                offloadEnabled = offloadEnabled,
+                effectEngine = audioEffects.activeEngineLabel,
+                eqActive = settings.eqEnabled,
+                normalizeActive = settings.normalizeVolume,
+                r128Lufs = activeR128?.integratedLufs,
+                r128TruePeak = activeR128?.truePeakDb,
+                appliedGainDb = gainDb,
+                boostDb = boostDb,
+                playerVolume = finalVolume,
+                speed = settings.playbackSpeed,
+                skipSilence = settings.skipSilence,
+                softTransitionSec = settings.softTransitionSec
+            )
+        )
+        updateFadeLoop(player)
+    }
+
+    private fun updateFadeLoop(player: ExoPlayer) {
+        val softSec = AppSettingsStore.state.value.softTransitionSec
+        if (softSec <= 0 || !player.isPlaying) {
+            fadeJob?.cancel()
+            fadeJob = null
+            if (softSec <= 0 && fadeMultiplier != 1f) {
+                fadeInActive = false
+                fadeMultiplier = 1f
+                player.volume = baseTrackVolume
+            }
+            return
+        }
+        if (fadeJob?.isActive == true) return
+        fadeJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
+                val sec = AppSettingsStore.state.value.softTransitionSec
+                if (sec <= 0) break
+                val fadeMs = sec * 1000L
+                val pos = player.currentPosition
+                val dur = player.duration
+                if (fadeInActive && pos >= fadeMs) fadeInActive = false
+                val hasNext = player.hasNextMediaItem() || player.repeatMode != Player.REPEAT_MODE_OFF
+                val nextMult = computeSoftFadeMultiplier(
+                    positionMs = pos,
+                    durationMs = dur,
+                    fadeMs = fadeMs,
+                    fadeInActive = fadeInActive,
+                    hasNextTrack = hasNext
+                )
+                if (kotlin.math.abs(nextMult - fadeMultiplier) > 0.01f) {
+                    fadeMultiplier = nextMult
+                    player.volume = (baseTrackVolume * fadeMultiplier).coerceIn(0f, 1f)
+                }
+                delay(100L)
+            }
+        }
+    }
+
+    /** Stutter-free shuffle / unshuffle keeping the currently playing track uninterrupted. */
+    private fun toggleShuffle(player: Player, port: ExoQueuePort) {
+        val count = player.mediaItemCount
+        if (count <= 1) return
+        val currentIndex = player.currentMediaItemIndex.coerceIn(0, count - 1)
+        val liveMedia = List(count, player::getMediaItemAt)
+        val persistable = (port.readContent() as? QueueContent.Persistable)?.items
+
+        if (!persistence.isShuffleEnabled) {
+            val shuffledMedia = shuffleQueue(liveMedia, currentIndex)
+            val originalOrder = persistable.orEmpty()
+            persistence.beginShuffleMutation(enabled = true, originalOrder = originalOrder)
+            try {
+                // Keep the playing item intact so playback does not stutter.
+                if (currentIndex + 1 < count) player.removeMediaItems(currentIndex + 1, count)
+                if (currentIndex > 0) player.removeMediaItems(0, currentIndex)
+                if (shuffledMedia.size > 1) player.addMediaItems(1, shuffledMedia.subList(1, shuffledMedia.size))
+            } finally {
+                persistence.endShuffleMutationAndPersist()
+            }
+        } else {
+            val originalMedia = persistence.originalItemsForUnshuffle.map { it.toQueueSource().asMediaItem() }
+            val (restored, targetIndex) = unshuffleQueue(originalMedia, liveMedia, currentIndex) { it.mediaId }
+            persistence.beginShuffleMutation(enabled = false, originalOrder = emptyList())
+            try {
+                if (currentIndex + 1 < count) player.removeMediaItems(currentIndex + 1, count)
+                if (currentIndex > 0) player.removeMediaItems(0, currentIndex)
+                if (targetIndex > 0) player.addMediaItems(0, restored.subList(0, targetIndex))
+                if (targetIndex + 1 < restored.size) {
+                    player.addMediaItems(targetIndex + 1, restored.subList(targetIndex + 1, restored.size))
+                }
+            } finally {
+                persistence.endShuffleMutationAndPersist()
+            }
+        }
+        schedulePrefetch(player)
+    }
+
+    private fun schedulePrefetch(player: Player) {
+        prefetchJob?.cancel()
+        if (!player.playWhenReady && !player.isPlaying) return
+        val nextIndex = nextPrefetchIndex(player.currentMediaItemIndex, player.mediaItemCount, player.repeatMode)
+            ?: return
+        val nextKey = player.getMediaItemAt(nextIndex).mediaId
+        if (itemService(nextKey) == null) return
+        prefetchJob = serviceScope.launch(Dispatchers.IO) {
+            catalog.prefetch(nextKey)
+        }
+    }
+
+    private fun startWave(player: Player, mode: WaveMode) {
+        waveJob?.cancel()
+        waveJob = serviceScope.launch {
+            publishSessionExtras(overrideWaveLoading = true, overrideWaveMode = mode, overrideWaveError = null)
+            try {
+                val tracks = waveEngine.start(mode)
+                val items = tracks.map { it.streamSource().asMediaItem() }
+                if (items.isNotEmpty()) {
+                    persistence.resetShuffle()
+                    player.setMediaItems(items, 0, 0L)
+                    player.prepare()
+                    player.play()
+                    waveEngine.onTrackTransition(items[0].mediaId, autoEnded = false)
+                    schedulePrefetch(player)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Error already stored in waveEngine.status
+            } finally {
+                publishSessionExtras()
+            }
+        }
+    }
+
+    private fun maybeRefillWave(player: Player) {
+        if (!waveEngine.needsRefill(player.currentMediaItemIndex, player.mediaItemCount)) return
+        if (waveJob?.isActive == true) return
+        waveJob = serviceScope.launch {
+            publishSessionExtras(overrideWaveLoading = true)
+            try {
+                val more = waveEngine.fetchMore()
+                if (more.isNotEmpty() && waveEngine.status.active) {
+                    player.addMediaItems(more.map { it.streamSource().asMediaItem() })
+                    schedulePrefetch(player)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep playing remaining items gracefully.
+            } finally {
+                publishSessionExtras()
+            }
+        }
+    }
+
+    private fun refreshWaveAfterTuning(player: Player) {
+        waveEngine.onTuningChanged()
+        if (!waveEngine.status.active) return
+        if (waveEngine.status.mode == WaveMode.VK) return
+        waveJob?.cancel()
+        waveJob = serviceScope.launch {
+            publishSessionExtras(overrideWaveLoading = true)
+            try {
+                val fresh = waveEngine.fetchMore()
+                if (fresh.isNotEmpty() && waveEngine.status.active) {
+                    val cur = player.currentMediaItemIndex
+                    val count = player.mediaItemCount
+                    if (cur >= 0 && cur + 1 < count) {
+                        player.removeMediaItems(cur + 1, count)
+                    }
+                    player.addMediaItems(fresh.map { it.streamSource().asMediaItem() })
+                    schedulePrefetch(player)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep playing current track even if tuning refill failed.
+            } finally {
+                publishSessionExtras()
+            }
+        }
+    }
+
+    private fun publishSessionExtras(
+        overrideWaveLoading: Boolean? = null,
+        overrideWaveMode: WaveMode? = null,
+        overrideWaveError: String? = null
+    ) {
+        if (!::session.isInitialized) return
+        val sleep: SleepTimerState = if (::sleepTimer.isInitialized) sleepTimer.state else SleepTimerState()
+        val shuffle = if (::persistence.isInitialized) persistence.isShuffleEnabled else false
+        val wave: WaveStatus = if (::waveEngine.isInitialized) waveEngine.status else WaveStatus()
+        session.setSessionExtras(Bundle().apply {
+            putBoolean(PlaybackCommands.EXTRA_SHUFFLE_ENABLED, shuffle)
+            putLong(PlaybackCommands.EXTRA_SLEEP_END_MS, sleep.endAtMs)
+            putBoolean(PlaybackCommands.EXTRA_SLEEP_AFTER_TRACK, sleep.afterTrack)
+            putBoolean(PlaybackCommands.EXTRA_WAVE_ACTIVE, wave.active)
+            putString(PlaybackCommands.EXTRA_WAVE_MODE, (overrideWaveMode ?: wave.mode).name)
+            putBoolean(PlaybackCommands.EXTRA_WAVE_LOADING, overrideWaveLoading ?: wave.loading)
+            putString(PlaybackCommands.EXTRA_WAVE_ERROR, overrideWaveError ?: wave.error.orEmpty())
+        })
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        persistence.flushOnStop()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
+        if (controllerInfo.uid == applicationInfo.uid || controllerInfo.isTrusted) session else null
+
+    override fun onDestroy() {
+        prefetchJob?.cancel()
+        waveJob?.cancel()
+        fadeJob?.cancel()
+        loudnessFetchJob?.cancel()
+        audioEffects.release()
+        sleepTimer.cancel()
+        persistence.flushOnStop()
+        session.player.removeListener(persistenceListener)
+        session.player.removeListener(recovery)
+        recovery.reset()
+        serviceScope.cancel()
+        session.player.release()
+        session.release()
+        super.onDestroy()
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
+    override fun readContent(): QueueContent {
+        val count = player.mediaItemCount
+        if (count == 0) return QueueContent.Empty
+        val items = ArrayList<PersistedQueueItem>(count)
+        for (i in 0 until count) {
+            val item = player.getMediaItemAt(i)
+            val key = item.mediaId
+            if (itemService(key) == null) return QueueContent.NonPersistable
+            val metaDuration = item.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
+            val durationMs = if (metaDuration > 0L) metaDuration
+                else if (i == player.currentMediaItemIndex && player.duration > 0L) player.duration
+                else 0L
+            val coverUrl = item.mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }
+            items.add(
+                PersistedQueueItem(
+                    key = key,
+                    title = item.mediaMetadata.title?.toString().orEmpty(),
+                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                    durationMs = durationMs,
+                    coverUrl = coverUrl
+                )
+            )
+        }
+        return QueueContent.Persistable(items)
+    }
+
+    override fun currentIndex(): Int = player.currentMediaItemIndex
+    override fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
+    override fun isPlaying(): Boolean = player.isPlaying
+    override fun repeatMode(): Int = player.repeatMode
+
+    override fun restorePaused(
+        items: List<PersistedQueueItem>,
+        startIndex: Int,
+        positionMs: Long,
+        repeatMode: Int
+    ) {
+        val mediaItems = items.map { it.toQueueSource().asMediaItem() }
+        player.playWhenReady = false
+        player.repeatMode = repeatMode
+        player.setMediaItems(mediaItems, startIndex, positionMs)
+    }
+}

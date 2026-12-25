@@ -1,0 +1,380 @@
+package app.duet.mobile.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
+import app.duet.mobile.core.CoverCache
+import app.duet.mobile.sources.Sources
+import app.duet.mobile.sources.yandex.UncensorCatalog
+import java.net.URI
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+internal enum class NotificationTapAction(val label: String, val description: String) {
+    FULL_PLAYER("Большой плеер", "Сразу открывать экран текущего трека"),
+    OPEN_APP("Приложение", "Возвращаться на последнюю открытую вкладку");
+
+    companion object {
+        fun fromName(raw: String?): NotificationTapAction =
+            entries.firstOrNull { it.name == raw } ?: FULL_PLAYER
+    }
+}
+
+internal enum class StartTab(val index: Int, val label: String) {
+    FAVORITES(1, "Избранное"),
+    WAVE(0, "Волна"),
+    SEARCH(2, "Поиск");
+
+    companion object {
+        fun fromName(raw: String?): StartTab =
+            entries.firstOrNull { it.name == raw } ?: FAVORITES
+    }
+}
+
+internal enum class AutoSyncPolicy(val intervalMs: Long?, val label: String, val hint: String) {
+    EVERY_15_MIN(15 * 60 * 1000L, "15 мин", "Тихо проверять изменения раз в 15 минут"),
+    EVERY_HOUR(60 * 60 * 1000L, "1 час", "Тихо проверять изменения раз в час"),
+    MANUAL_ONLY(null, "Вручную", "Обновлять только свайпом вниз или кнопкой");
+
+    companion object {
+        fun fromName(raw: String?): AutoSyncPolicy =
+            entries.firstOrNull { it.name == raw } ?: EVERY_15_MIN
+    }
+}
+
+internal enum class LoudnessTarget(val lufs: Float, val label: String) {
+    QUIET(-16f, "Тише (-16)"),
+    STANDARD(-14f, "Стандарт (-14)"),
+    LOUD(-11f, "Громче (-11)");
+
+    companion object {
+        fun fromName(raw: String?): LoudnessTarget =
+            entries.firstOrNull { it.name == raw } ?: STANDARD
+    }
+}
+
+internal enum class EqPreset(val label: String, val bandsDb: List<Float>) {
+    FLAT("Ровный", listOf(0f, 0f, 0f, 0f, 0f)),
+    BASS("Бас", listOf(5.5f, 3.0f, 0f, 0.5f, 1.5f)),
+    ROCK("Рок", listOf(4.0f, 1.5f, -1.0f, 2.5f, 4.0f)),
+    POP("Поп", listOf(-1.0f, 2.0f, 4.0f, 2.0f, -1.0f)),
+    VOCAL("Вокал", listOf(-2.0f, 0f, 3.5f, 4.0f, 1.0f)),
+    ELECTRONIC("Электроника", listOf(5.0f, 2.0f, -1.5f, 2.0f, 4.5f)),
+    CUSTOM("Свой", listOf(0f, 0f, 0f, 0f, 0f));
+
+    companion object {
+        fun fromName(raw: String?): EqPreset =
+            entries.firstOrNull { it.name == raw } ?: FLAT
+    }
+}
+
+internal val COVER_CACHE_LIMITS_MB = listOf(30, 60, 100)
+internal val SOFT_TRANSITION_OPTIONS_SEC = listOf(0, 2, 4, 6, 8)
+internal val PLAYBACK_SPEED_OPTIONS = listOf(0.75f, 0.85f, 1.0f, 1.25f, 1.5f)
+
+internal fun coverCacheLimitHint(limitMb: Int): String = when (limitMb) {
+    30 -> "Примерно до 1 000 обложек · старые удаляются сами"
+    60 -> "Примерно до 2 000 обложек · старые удаляются сами"
+    100 -> "Примерно до 3 300 обложек · хватит на большую коллекцию"
+    else -> "Старые обложки удаляются автоматически при заполнении"
+}
+
+internal data class AppSettings(
+    // App section
+    val notificationTapAction: NotificationTapAction = NotificationTapAction.FULL_PLAYER,
+    val startTab: StartTab = StartTab.FAVORITES,
+    val keepScreenOnInPlayer: Boolean = false,
+    val uncensorEnabled: Boolean = true,
+    val uncensorUrl: String = UncensorCatalog.DEFAULT_INDEX_URL,
+    val autoSyncPolicy: AutoSyncPolicy = AutoSyncPolicy.EVERY_15_MIN,
+    val coverCacheLimitMb: Int = 30,
+    val recentSearches: List<String> = emptyList(),
+    val notificationPermissionAsked: Boolean = false,
+    val diagnosticsUnlocked: Boolean = false,
+    // Playback section
+    val normalizeVolume: Boolean = false,
+    val loudnessTarget: LoudnessTarget = LoudnessTarget.STANDARD,
+    val vkBalanceDb: Float = 0f,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.FLAT,
+    val eqBandsDb: List<Float> = EqPreset.FLAT.bandsDb,
+    val softTransitionSec: Int = 0,
+    val playbackSpeed: Float = 1.0f,
+    val skipSilence: Boolean = false,
+    val pauseOnDisconnect: Boolean = true
+)
+
+private val RU_LOCALE: Locale = Locale.forLanguageTag("ru")
+
+internal fun validateHttpsJsonUrl(raw: String): String? {
+    val clean = raw.trim()
+    if (clean.isEmpty() || clean.contains(' ') || !clean.startsWith("https://", ignoreCase = true)) return null
+    return runCatching {
+        val uri = URI(clean)
+        if (uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null &&
+            uri.port in listOf(-1, 443)
+        ) clean else null
+    }.getOrNull()
+}
+
+internal fun formatBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe < 1024L -> "$safe Б"
+        safe < 1024L * 1024L -> "${safe / 1024L} КБ"
+        safe < 1024L * 1024L * 1024L -> String.format(RU_LOCALE, "%.1f МБ", safe / (1024.0 * 1024.0))
+        else -> String.format(RU_LOCALE, "%.2f ГБ", safe / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+internal fun formatDb(db: Float): String {
+    val rounded = kotlin.math.round(db * 2f) / 2f
+    val sign = if (rounded > 0f) "+" else ""
+    return if (rounded == rounded.toInt().toFloat()) {
+        "$sign${rounded.toInt()} дБ"
+    } else {
+        "$sign${String.format(RU_LOCALE, "%.1f", rounded)} дБ"
+    }
+}
+
+internal fun formatSpeed(speed: Float): String = when {
+    kotlin.math.abs(speed - 1.0f) < 0.01f -> "1×"
+    kotlin.math.abs(speed - 1.5f) < 0.01f -> "1.5×"
+    else -> String.format(Locale.US, "%.2f×", speed)
+}
+
+internal fun encodeRecentSearches(queries: List<String>): String =
+    queries.map { it.replace('\n', ' ').trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase(Locale.ROOT) }
+        .take(8)
+        .joinToString("\n")
+
+internal fun decodeRecentSearches(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase(Locale.ROOT) }
+        .take(8)
+        .toList()
+}
+
+internal fun encodeEqBands(bands: List<Float>): String =
+    List(5) { idx -> (bands.getOrNull(idx) ?: 0f).coerceIn(-10f, 10f) }
+        .joinToString(",") { String.format(Locale.US, "%.1f", it) }
+
+internal fun decodeEqBands(raw: String?, fallback: List<Float> = EqPreset.FLAT.bandsDb): List<Float> {
+    if (raw.isNullOrBlank()) return fallback
+    val parts = raw.split(',')
+    if (parts.size != 5) return fallback
+    val parsed = parts.map { it.trim().toFloatOrNull()?.takeIf(Float::isFinite)?.coerceIn(-10f, 10f) }
+    return if (parsed.any { it == null }) fallback else parsed.filterNotNull()
+}
+
+internal object AppSettingsStore {
+    private val KEY_NOTIFICATION_TAP = stringPreferencesKey("notification_tap_action")
+    private val KEY_START_TAB = stringPreferencesKey("start_tab")
+    private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on_player")
+    private val KEY_UNCENSOR_ENABLED = booleanPreferencesKey("uncensor_enabled")
+    private val KEY_UNCENSOR_URL = stringPreferencesKey("uncensor_url")
+    private val KEY_AUTO_SYNC = stringPreferencesKey("auto_sync_policy")
+    private val KEY_COVER_LIMIT_MB = intPreferencesKey("cover_cache_limit_mb")
+    private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+    private val KEY_NOTIF_PERM_ASKED = booleanPreferencesKey("notification_permission_asked")
+    private val KEY_DIAGNOSTICS_UNLOCKED = booleanPreferencesKey("diagnostics_unlocked")
+
+    private val KEY_NORMALIZE_VOLUME = booleanPreferencesKey("normalize_volume")
+    private val KEY_LOUDNESS_TARGET = stringPreferencesKey("loudness_target")
+    private val KEY_VK_BALANCE_DB = floatPreferencesKey("vk_balance_db")
+    private val KEY_EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+    private val KEY_EQ_PRESET = stringPreferencesKey("eq_preset")
+    private val KEY_EQ_BANDS = stringPreferencesKey("eq_bands")
+    private val KEY_SOFT_TRANSITION_SEC = intPreferencesKey("soft_transition_sec")
+    private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    private val KEY_SKIP_SILENCE = booleanPreferencesKey("skip_silence")
+    private val KEY_PAUSE_ON_DISCONNECT = booleanPreferencesKey("pause_on_disconnect")
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var dataStore: DataStore<Preferences>? = null
+    private var appContext: Context? = null
+
+    private val _state = MutableStateFlow(AppSettings())
+    val state: StateFlow<AppSettings> = _state.asStateFlow()
+
+    private val _loaded = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    @Synchronized
+    fun init(context: Context) {
+        if (dataStore != null) return
+        val app = context.applicationContext
+        appContext = app
+        val ds = PreferenceDataStoreFactory.create(
+            corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+            scope = scope,
+            produceFile = { app.preferencesDataStoreFile("duet_settings") }
+        )
+        dataStore = ds
+        scope.launch {
+            ds.data
+                .catch { emit(emptyPreferences()) }
+                .collect { prefs ->
+                    val eqPreset = EqPreset.fromName(prefs[KEY_EQ_PRESET])
+                    val eqBands = if (eqPreset == EqPreset.CUSTOM) {
+                        decodeEqBands(prefs[KEY_EQ_BANDS], EqPreset.FLAT.bandsDb)
+                    } else {
+                        eqPreset.bandsDb
+                    }
+                    val parsed = AppSettings(
+                        notificationTapAction = NotificationTapAction.fromName(prefs[KEY_NOTIFICATION_TAP]),
+                        startTab = StartTab.fromName(prefs[KEY_START_TAB]),
+                        keepScreenOnInPlayer = prefs[KEY_KEEP_SCREEN_ON] ?: false,
+                        uncensorEnabled = prefs[KEY_UNCENSOR_ENABLED] ?: true,
+                        uncensorUrl = validateHttpsJsonUrl(prefs[KEY_UNCENSOR_URL].orEmpty())
+                            ?: UncensorCatalog.DEFAULT_INDEX_URL,
+                        autoSyncPolicy = AutoSyncPolicy.fromName(prefs[KEY_AUTO_SYNC]),
+                        coverCacheLimitMb = prefs[KEY_COVER_LIMIT_MB]
+                            ?.takeIf { it in COVER_CACHE_LIMITS_MB } ?: 30,
+                        recentSearches = decodeRecentSearches(prefs[KEY_RECENT_SEARCHES]),
+                        notificationPermissionAsked = prefs[KEY_NOTIF_PERM_ASKED] ?: false,
+                        diagnosticsUnlocked = prefs[KEY_DIAGNOSTICS_UNLOCKED] ?: false,
+                        normalizeVolume = prefs[KEY_NORMALIZE_VOLUME] ?: false,
+                        loudnessTarget = LoudnessTarget.fromName(prefs[KEY_LOUDNESS_TARGET]),
+                        vkBalanceDb = (prefs[KEY_VK_BALANCE_DB] ?: 0f).coerceIn(-6f, 6f),
+                        eqEnabled = prefs[KEY_EQ_ENABLED] ?: false,
+                        eqPreset = eqPreset,
+                        eqBandsDb = eqBands,
+                        softTransitionSec = prefs[KEY_SOFT_TRANSITION_SEC]
+                            ?.takeIf { it in SOFT_TRANSITION_OPTIONS_SEC } ?: 0,
+                        playbackSpeed = prefs[KEY_PLAYBACK_SPEED]
+                            ?.takeIf { it in PLAYBACK_SPEED_OPTIONS } ?: 1.0f,
+                        skipSilence = prefs[KEY_SKIP_SILENCE] ?: false,
+                        pauseOnDisconnect = prefs[KEY_PAUSE_ON_DISCONNECT] ?: true
+                    )
+                    _state.value = parsed
+                    _loaded.value = true
+                    applySideEffects(parsed)
+                }
+        }
+    }
+
+    private fun applySideEffects(settings: AppSettings) {
+        appContext?.let { CoverCache.setMaxDiskMb(it, settings.coverCacheLimitMb) }
+        Sources.applyUncensorSettings(enabled = settings.uncensorEnabled, url = settings.uncensorUrl)
+    }
+
+    fun setNotificationTapAction(action: NotificationTapAction) = update { it[KEY_NOTIFICATION_TAP] = action.name }
+    fun setStartTab(tab: StartTab) = update { it[KEY_START_TAB] = tab.name }
+    fun setKeepScreenOnInPlayer(enabled: Boolean) = update { it[KEY_KEEP_SCREEN_ON] = enabled }
+    fun setUncensorEnabled(enabled: Boolean) = update { it[KEY_UNCENSOR_ENABLED] = enabled }
+
+    fun setUncensorUrl(rawUrl: String): Boolean {
+        val valid = validateHttpsJsonUrl(rawUrl) ?: return false
+        update { it[KEY_UNCENSOR_URL] = valid }
+        return true
+    }
+
+    fun setAutoSyncPolicy(policy: AutoSyncPolicy) = update { it[KEY_AUTO_SYNC] = policy.name }
+
+    fun setCoverCacheLimitMb(limitMb: Int) {
+        val normalized = if (limitMb in COVER_CACHE_LIMITS_MB) limitMb else 30
+        update { it[KEY_COVER_LIMIT_MB] = normalized }
+    }
+
+    fun saveRecentSearches(queries: List<String>) = update { it[KEY_RECENT_SEARCHES] = encodeRecentSearches(queries) }
+    fun clearRecentSearches() = update { it.remove(KEY_RECENT_SEARCHES) }
+    fun markNotificationPermissionAsked() = update { it[KEY_NOTIF_PERM_ASKED] = true }
+    fun setDiagnosticsUnlocked(unlocked: Boolean) = update { it[KEY_DIAGNOSTICS_UNLOCKED] = unlocked }
+
+    fun setNormalizeVolume(enabled: Boolean) = update { it[KEY_NORMALIZE_VOLUME] = enabled }
+    fun setLoudnessTarget(target: LoudnessTarget) = update { it[KEY_LOUDNESS_TARGET] = target.name }
+
+    fun setVkBalanceDb(db: Float) {
+        val snapped = (kotlin.math.round(db.coerceIn(-6f, 6f) * 2f) / 2f)
+        update { it[KEY_VK_BALANCE_DB] = snapped }
+    }
+
+    fun setEqEnabled(enabled: Boolean) = update { it[KEY_EQ_ENABLED] = enabled }
+
+    fun setEqPreset(preset: EqPreset) = update { prefs ->
+        prefs[KEY_EQ_PRESET] = preset.name
+        if (preset != EqPreset.CUSTOM) {
+            prefs[KEY_EQ_BANDS] = encodeEqBands(preset.bandsDb)
+        }
+    }
+
+    fun setEqBandDb(bandIndex: Int, db: Float) {
+        if (bandIndex !in 0 until 5) return
+        val snapped = kotlin.math.round(db.coerceIn(-10f, 10f) * 2f) / 2f
+        val current = _state.value.eqBandsDb.toMutableList()
+        while (current.size < 5) current.add(0f)
+        current[bandIndex] = snapped
+        update { prefs ->
+            prefs[KEY_EQ_PRESET] = EqPreset.CUSTOM.name
+            prefs[KEY_EQ_BANDS] = encodeEqBands(current)
+        }
+    }
+
+    fun setSoftTransitionSec(seconds: Int) {
+        val normalized = if (seconds in SOFT_TRANSITION_OPTIONS_SEC) seconds else 0
+        update { it[KEY_SOFT_TRANSITION_SEC] = normalized }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val normalized = PLAYBACK_SPEED_OPTIONS.minByOrNull { kotlin.math.abs(it - speed) } ?: 1.0f
+        update { it[KEY_PLAYBACK_SPEED] = normalized }
+    }
+
+    fun setSkipSilence(enabled: Boolean) = update { it[KEY_SKIP_SILENCE] = enabled }
+    fun setPauseOnDisconnect(enabled: Boolean) = update { it[KEY_PAUSE_ON_DISCONNECT] = enabled }
+
+    fun resetAppSection() = update { prefs ->
+        prefs.remove(KEY_NOTIFICATION_TAP)
+        prefs.remove(KEY_START_TAB)
+        prefs.remove(KEY_KEEP_SCREEN_ON)
+        prefs.remove(KEY_UNCENSOR_ENABLED)
+        prefs.remove(KEY_UNCENSOR_URL)
+        prefs.remove(KEY_AUTO_SYNC)
+        prefs.remove(KEY_COVER_LIMIT_MB)
+        prefs.remove(KEY_RECENT_SEARCHES)
+    }
+
+    fun resetPlaybackSection() = update { prefs ->
+        prefs.remove(KEY_NORMALIZE_VOLUME)
+        prefs.remove(KEY_LOUDNESS_TARGET)
+        prefs.remove(KEY_VK_BALANCE_DB)
+        prefs.remove(KEY_EQ_ENABLED)
+        prefs.remove(KEY_EQ_PRESET)
+        prefs.remove(KEY_EQ_BANDS)
+        prefs.remove(KEY_SOFT_TRANSITION_SEC)
+        prefs.remove(KEY_PLAYBACK_SPEED)
+        prefs.remove(KEY_SKIP_SILENCE)
+        prefs.remove(KEY_PAUSE_ON_DISCONNECT)
+    }
+
+    private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val ds = dataStore ?: return
+        scope.launch {
+            runCatching { ds.edit(block) }
+        }
+    }
+}

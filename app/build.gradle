@@ -1,0 +1,111 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+    id 'com.google.devtools.ksp' version '2.3.4'
+}
+// Gradle test workers on Windows can lose Cyrillic characters in their classpath.
+// Keep compiled artifacts in a dedicated ASCII path for this checkout.
+if (System.getenv('LOCALAPPDATA') && !projectDir.path.matches('\\p{ASCII}*')) {
+    def checkout = Integer.toHexString(projectDir.canonicalPath.hashCode())
+    layout.buildDirectory.set(file("${System.getenv('LOCALAPPDATA')}/DuetAndroid/build/$checkout/app"))
+}
+
+def releaseSigningProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.isFile()) {
+    keystorePropsFile.withInputStream { releaseSigningProps.load(it) }
+}
+def releaseStorePath = System.getenv('DUET_STORE_FILE') ?: releaseSigningProps.getProperty('storeFile')
+def releaseStorePassword = System.getenv('DUET_STORE_PASSWORD') ?: releaseSigningProps.getProperty('storePassword')
+def releaseKeyAlias = System.getenv('DUET_KEY_ALIAS') ?: releaseSigningProps.getProperty('keyAlias')
+def releaseKeyPassword = System.getenv('DUET_KEY_PASSWORD') ?: releaseSigningProps.getProperty('keyPassword')
+def hasReleaseSigning = releaseStorePath && file(releaseStorePath).isFile() &&
+    releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+android {
+    namespace 'app.duet.mobile'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'app.duet.mobile'
+        minSdk 26
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        targetSdk 36
+        versionCode 34
+        versionName '0.1.33'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true; buildConfig = true }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+        // Private upgrade for the existing installation. Never use this signer for distribution.
+        local {
+            initWith release
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+}
+ksp {
+    arg("room.schemaLocation", file("schemas").absolutePath)
+}
+dependencies {
+    implementation 'androidx.room:room-runtime:2.8.4'
+    ksp 'androidx.room:room-compiler:2.8.4'
+    implementation 'androidx.datastore:datastore-preferences:1.1.7'
+    implementation platform('androidx.compose:compose-bom:2025.10.01')
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4'
+    implementation 'androidx.media3:media3-session:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+tasks.register('exportApk', Copy) {
+    dependsOn 'assembleDebug'
+    from layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
+    into rootProject.file('outputs')
+    rename { "Duet-${android.defaultConfig.versionName}-debug.apk" }
+}
+tasks.register('exportLocalApk', Copy) {
+    dependsOn 'assembleLocal'
+    from layout.buildDirectory.file('outputs/apk/local/app-local.apk')
+    into rootProject.file('outputs')
+    rename { "Duet-${android.defaultConfig.versionName}-local.apk" }
+}
+tasks.register('exportReleaseApk', Copy) {
+    dependsOn 'assembleRelease'
+    doFirst {
+        if (!hasReleaseSigning) {
+            throw new GradleException('Release signing is not configured. Copy keystore.properties.example to keystore.properties.')
+        }
+    }
+    from layout.buildDirectory.file('outputs/apk/release/app-release.apk')
+    into rootProject.file('outputs')
+    rename { "Duet-${android.defaultConfig.versionName}-release.apk" }
+}
