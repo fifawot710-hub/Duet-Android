@@ -1,5 +1,6 @@
 package app.duet.mobile
 
+import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.database.LibraryOwner
@@ -195,6 +196,28 @@ class OfflineLocalDownloadsTest {
         assertTrue(isDuetDownloadsPath("/storage/emulated/0/Music/Duet/Yandex"))
         assertFalse(isDuetDownloadsPath("primary:Music/Rare"))
         assertFalse(isDuetDownloadsPath("primary:Music/DuetArchive"))
+    }
+
+    @Test fun offlineCoverUriNormalizationHandlesLegacySingleSlashAndCanonicalFileUris() {
+        val legacy = "file:/data/user/0/app.duet.mobile/files/offline_covers/abc123.img"
+        val canonical = "file:///data/user/0/app.duet.mobile/files/offline_covers/abc123.img"
+
+        assertEquals(canonical, DuetStorage.normalizeFileUri(legacy))
+        assertEquals(canonical, DuetStorage.normalizeFileUri(canonical))
+        assertEquals(
+            "/data/user/0/app.duet.mobile/files/offline_covers/abc123.img",
+            DuetStorage.filePathFromFileUri(legacy)
+        )
+        assertEquals(
+            "/data/user/0/app.duet.mobile/files/offline_covers/abc123.img",
+            DuetStorage.filePathFromFileUri(canonical)
+        )
+        assertTrue(CoverCache.isSupportedCoverUri(legacy))
+        assertTrue(CoverCache.isSupportedCoverUri(canonical))
+        assertTrue(CoverCache.isSupportedCoverUri("https://avatars.yandex.net/cover.jpg"))
+        assertTrue(CoverCache.isSupportedCoverUri("localart://content://media/1"))
+        assertFalse(CoverCache.isSupportedCoverUri("http://insecure.example/cover.jpg"))
+        assertFalse(CoverCache.isSupportedCoverUri(""))
     }
 
     // ---- 3. Local folder modes, filename parsing & CP1251 mojibake repair ----

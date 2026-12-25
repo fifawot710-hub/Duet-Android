@@ -305,10 +305,10 @@ internal object DownloadManager {
     fun isMediaDownloaded(mediaKey: String): Boolean = completedByMedia.containsKey(mediaKey)
 
     fun offlineCoverForMediaKey(mediaKey: String): String? =
-        completedByMedia[mediaKey]?.coverLocalPath?.takeIf { it.isNotBlank() }
+        completedByMedia[mediaKey]?.coverLocalPath?.let(DuetStorage::normalizeFileUri)
 
     fun offlineCoverForTrackKey(trackKey: String): String? =
-        completedByTrack[trackKey]?.coverLocalPath?.takeIf { it.isNotBlank() }
+        completedByTrack[trackKey]?.coverLocalPath?.let(DuetStorage::normalizeFileUri)
 
     fun readOfflineLyrics(trackKey: String): TrackLyrics? {
         val row = completedByTrack[trackKey] ?: return null
@@ -317,6 +317,9 @@ internal object DownloadManager {
 
     fun downloadedAsTracks(): List<Track> = _state.value.doneItems.mapNotNull { row ->
         val src = runCatching { Source.valueOf(row.service) }.getOrNull() ?: return@mapNotNull null
+        val normalizedCover = completedByTrack[row.trackKey]?.coverLocalPath?.let(DuetStorage::normalizeFileUri)
+            ?: row.coverLocalPath?.let(DuetStorage::normalizeFileUri)
+            ?: row.coverUrl
         runCatching {
             Track(
                 source = src,
@@ -326,7 +329,7 @@ internal object DownloadManager {
                 duration = row.durationMs,
                 albumId = row.albumId,
                 available = true,
-                coverUrl = row.coverLocalPath?.takeIf { it.isNotBlank() } ?: row.coverUrl,
+                coverUrl = normalizedCover,
                 localUri = row.fileUri.takeIf { it.isNotBlank() }
             )
         }.getOrNull()
@@ -337,8 +340,17 @@ internal object DownloadManager {
         val validTrack = HashSet<String>()
         for (row in rows) {
             if (row.status == DOWNLOAD_STATUS_DONE && row.fileUri.isNotBlank()) {
-                completedByMedia[row.mediaKey] = row
-                completedByTrack[row.trackKey] = row
+                val normalizedCover = row.coverLocalPath?.let { raw ->
+                    val path = DuetStorage.filePathFromFileUri(raw)
+                    if (path != null && File(path).let { it.isFile && it.length() > 0L }) {
+                        DuetStorage.normalizeFileUri(raw)
+                    } else null
+                }
+                val normalizedRow = if (normalizedCover != row.coverLocalPath) {
+                    row.copy(coverLocalPath = normalizedCover)
+                } else row
+                completedByMedia[row.mediaKey] = normalizedRow
+                completedByTrack[row.trackKey] = normalizedRow
                 validMedia.add(row.mediaKey)
                 validTrack.add(row.trackKey)
             }

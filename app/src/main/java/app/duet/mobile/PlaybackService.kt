@@ -12,6 +12,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
@@ -21,7 +22,6 @@ import app.duet.mobile.database.PersistedQueueItem
 import app.duet.mobile.diagnostics.AudioDiagnostics
 import app.duet.mobile.diagnostics.DiagnosticsLog
 import app.duet.mobile.downloads.DownloadManager
-import app.duet.mobile.local.LOCAL_ART_PREFIX
 import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.lyrics.LyricsRepository
 import app.duet.mobile.playback.AudioEffectsController
@@ -746,9 +746,7 @@ class PlaybackService : MediaSessionService() {
         val artist = mediaItem.mediaMetadata.artist?.toString().orEmpty()
         val metaDur = mediaItem.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
         val dur = player.duration.takeIf { it > 0L } ?: metaDur
-        val cover = mediaItem.mediaMetadata.artworkUri?.toString()?.takeIf {
-            it.startsWith("https://") || it.startsWith("file://") || it.startsWith(LOCAL_ART_PREFIX)
-        }
+        val cover = mediaItem.mediaMetadata.artworkUri?.toString()?.takeIf(CoverCache::isSupportedCoverUri)
         val origin = when {
             waveEngine.status.active && waveEngine.status.seedTrackKey != null -> "TRACK_WAVE"
             waveEngine.status.active -> "WAVE"
@@ -948,7 +946,7 @@ private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
             val durationMs = if (metaDuration > 0L) metaDuration
                 else if (i == player.currentMediaItemIndex && player.duration > 0L) player.duration
                 else 0L
-            val coverUrl = item.mediaMetadata.artworkUri?.toString()?.takeIf { it.startsWith("https://") }
+            val coverUrl = item.mediaMetadata.artworkUri?.toString()?.takeIf(CoverCache::isSupportedCoverUri)
             items.add(
                 PersistedQueueItem(
                     key = key,

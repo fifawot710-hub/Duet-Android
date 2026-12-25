@@ -43,6 +43,17 @@ class AppSettingsTest {
         assertEquals(StartTab.WAVE, StartTab.fromName("WAVE"))
         assertEquals(AutoSyncPolicy.EVERY_15_MIN, AutoSyncPolicy.fromName("BROKEN"))
         assertNull(AutoSyncPolicy.MANUAL_ONLY.intervalMs)
+
+        assertEquals(LyricsAutoScroll.SEC_10, LyricsAutoScroll.fromName(null))
+        assertEquals(LyricsAutoScroll.SEC_10, LyricsAutoScroll.fromName("INVALID"))
+        assertEquals(LyricsAutoScroll.OFF, LyricsAutoScroll.fromName("OFF"))
+        assertNull(LyricsAutoScroll.OFF.delayMs)
+        assertEquals(5_000L, LyricsAutoScroll.SEC_5.delayMs)
+        assertEquals(10_000L, LyricsAutoScroll.SEC_10.delayMs)
+        assertEquals(30_000L, LyricsAutoScroll.SEC_30.delayMs)
+        val defaults = AppSettings()
+        assertEquals(LyricsAutoScroll.SEC_10, defaults.lyricsAutoScroll)
+        assertTrue(defaults.lyricsKeepScreenOn)
     }
 
     @Test fun uncensorCatalogRespectsEnabledToggleAndSourceUrlSwitch() {

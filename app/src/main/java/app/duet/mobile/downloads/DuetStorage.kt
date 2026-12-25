@@ -5,12 +5,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.Source
 import app.duet.mobile.lyrics.LyricLine
 import app.duet.mobile.lyrics.LyricsSource
@@ -155,10 +157,32 @@ internal object DuetStorage {
             )
         }
         return PublishedAudioFile(
-            fileUri = target.toURI().toString(),
+            fileUri = Uri.fromFile(target).toString(),
             relativePath = relPath,
             sizeBytes = target.length()
         )
+    }
+
+    /**
+     * Converts Java's legacy single-slash `file:/path` URI (produced by `File.toURI()`)
+     * into canonical Android `file:///path` so Media3, BitmapLoader, and CoverCache accept it uniformly.
+     */
+    fun normalizeFileUri(uriOrPath: String?): String? {
+        val raw = uriOrPath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            raw.startsWith("file:///") -> raw
+            raw.startsWith("file:/") -> "file://" + raw.removePrefix("file:")
+            raw.startsWith("/") -> "file://$raw"
+            else -> raw
+        }
+    }
+
+    fun filePathFromFileUri(uriOrPath: String?): String? {
+        val normalized = normalizeFileUri(uriOrPath) ?: return null
+        if (!normalized.startsWith("file://")) return null
+        return runCatching { URI(normalized).path }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: runCatching { normalized.toUri().path }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     fun verifyAudioExists(context: Context, fileUri: String): Boolean {
@@ -193,9 +217,20 @@ internal object DuetStorage {
     fun offlineLyricsDir(context: Context): File = File(context.applicationContext.filesDir, "offline_lyrics")
 
     fun saveOfflineCover(context: Context, trackKey: String, httpsUrl: String?): String? {
-        val clean = httpsUrl?.takeIf { it.startsWith("https://") } ?: return null
+        val clean = httpsUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (clean.startsWith("file:")) {
+            val existingPath = filePathFromFileUri(clean) ?: return null
+            val existingFile = File(existingPath)
+            if (existingFile.isFile && existingFile.length() > 0L) {
+                return Uri.fromFile(existingFile).toString()
+            }
+            return null
+        }
+        if (!clean.startsWith("https://")) return null
         return runCatching {
-            val bytes = downloadHttpsSmall(clean, maxBytes = 2 * 1024 * 1024) ?: return null
+            val bytes = CoverCache.readDiskRawBytes(context, clean)
+                ?: downloadHttpsSmall(clean, maxBytes = 2 * 1024 * 1024)
+                ?: return null
             val dir = offlineCoversDir(context)
             dir.mkdirs()
             val file = File(dir, sha256Short(trackKey) + ".img")
@@ -205,7 +240,7 @@ internal object DuetStorage {
                 tmp.delete()
                 return null
             }
-            file.toURI().toString()
+            Uri.fromFile(file).toString()
         }.getOrNull()
     }
 

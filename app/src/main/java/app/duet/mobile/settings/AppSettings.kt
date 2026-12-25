@@ -83,6 +83,18 @@ internal enum class LoudnessTarget(val lufs: Float, val label: String) {
     }
 }
 
+internal enum class LyricsAutoScroll(val delayMs: Long?, val label: String, val hint: String) {
+    OFF(null, "Выкл", "Текст не прокручивается сам — активная строка подсвечивается, вернуться можно кнопкой"),
+    SEC_5(5_000L, "5 с", "Быстрый возврат к текущей строке через 5 секунд после прокрутки"),
+    SEC_10(10_000L, "10 с", "Возврат к текущей строке через 10 секунд после прокрутки — по умолчанию"),
+    SEC_30(30_000L, "30 с", "Спокойно читайте текст вперёд — возврат к текущей строке через 30 секунд");
+
+    companion object {
+        fun fromName(raw: String?): LyricsAutoScroll =
+            entries.firstOrNull { it.name == raw } ?: SEC_10
+    }
+}
+
 internal enum class EqPreset(val label: String, val bandsDb: List<Float>) {
     FLAT("Ровный", listOf(0f, 0f, 0f, 0f, 0f)),
     BASS("Бас", listOf(5.5f, 3.0f, 0f, 0.5f, 1.5f)),
@@ -154,6 +166,8 @@ internal data class AppSettings(
     val hideDuplicates: Boolean = false,
     val duplicatePriority: DuplicatePriority = DuplicatePriority.YANDEX_FIRST,
     val autoplaySimilar: Boolean = false,
+    val lyricsAutoScroll: LyricsAutoScroll = LyricsAutoScroll.SEC_10,
+    val lyricsKeepScreenOn: Boolean = true,
     // Offline & Local music section
     val offlineMode: Boolean = false,
     val autoOfflineOnNoNetwork: Boolean = false,
@@ -269,6 +283,8 @@ internal object AppSettingsStore {
     private val KEY_HIDE_DUPLICATES = booleanPreferencesKey("hide_duplicates")
     private val KEY_DUPLICATE_PRIORITY = stringPreferencesKey("duplicate_priority")
     private val KEY_AUTOPLAY_SIMILAR = booleanPreferencesKey("autoplay_similar")
+    private val KEY_LYRICS_AUTO_SCROLL = stringPreferencesKey("lyrics_auto_scroll")
+    private val KEY_LYRICS_KEEP_SCREEN_ON = booleanPreferencesKey("lyrics_keep_screen_on")
 
     private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
     private val KEY_AUTO_OFFLINE_NO_NET = booleanPreferencesKey("auto_offline_no_network")
@@ -346,6 +362,8 @@ internal object AppSettingsStore {
                         hideDuplicates = prefs[KEY_HIDE_DUPLICATES] ?: false,
                         duplicatePriority = DuplicatePriority.fromName(prefs[KEY_DUPLICATE_PRIORITY]),
                         autoplaySimilar = prefs[KEY_AUTOPLAY_SIMILAR] ?: false,
+                        lyricsAutoScroll = LyricsAutoScroll.fromName(prefs[KEY_LYRICS_AUTO_SCROLL]),
+                        lyricsKeepScreenOn = prefs[KEY_LYRICS_KEEP_SCREEN_ON] ?: true,
                         offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
                         autoOfflineOnNoNetwork = prefs[KEY_AUTO_OFFLINE_NO_NET] ?: false,
                         downloadWifiOnly = prefs[KEY_DOWNLOAD_WIFI_ONLY] ?: true,
@@ -443,6 +461,8 @@ internal object AppSettingsStore {
     fun setHideDuplicates(enabled: Boolean) = update { it[KEY_HIDE_DUPLICATES] = enabled }
     fun setDuplicatePriority(priority: DuplicatePriority) = update { it[KEY_DUPLICATE_PRIORITY] = priority.name }
     fun setAutoplaySimilar(enabled: Boolean) = update { it[KEY_AUTOPLAY_SIMILAR] = enabled }
+    fun setLyricsAutoScroll(mode: LyricsAutoScroll) = update { it[KEY_LYRICS_AUTO_SCROLL] = mode.name }
+    fun setLyricsKeepScreenOn(enabled: Boolean) = update { it[KEY_LYRICS_KEEP_SCREEN_ON] = enabled }
 
     fun setOfflineMode(enabled: Boolean) = update { it[KEY_OFFLINE_MODE] = enabled }
     fun setAutoOfflineOnNoNetwork(enabled: Boolean) = update { it[KEY_AUTO_OFFLINE_NO_NET] = enabled }
@@ -487,6 +507,8 @@ internal object AppSettingsStore {
         prefs.remove(KEY_HIDE_DUPLICATES)
         prefs.remove(KEY_DUPLICATE_PRIORITY)
         prefs.remove(KEY_AUTOPLAY_SIMILAR)
+        prefs.remove(KEY_LYRICS_AUTO_SCROLL)
+        prefs.remove(KEY_LYRICS_KEEP_SCREEN_ON)
     }
 
     private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

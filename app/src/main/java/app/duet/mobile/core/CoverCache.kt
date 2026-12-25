@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.core.net.toUri
+import app.duet.mobile.downloads.DuetStorage
 import app.duet.mobile.local.LOCAL_ART_PREFIX
 import app.duet.mobile.local.LocalAudioManager
 import java.io.File
@@ -59,14 +60,32 @@ internal object CoverCache {
 
     fun peek(url: String?): Bitmap? = url?.let { memory.get(it) }
 
+    fun readDiskRawBytes(context: Context, url: String): ByteArray? {
+        val dir = File(context.applicationContext.cacheDir, "covers")
+        val file = File(dir, hashKey(url))
+        synchronized(diskLock) {
+            if (!file.isFile) return null
+            return runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    internal fun isSupportedCoverUri(uri: String?): Boolean {
+        val clean = uri?.trim() ?: return false
+        return clean.startsWith("https://") ||
+            clean.startsWith("file:") ||
+            clean.startsWith(LOCAL_ART_PREFIX)
+    }
+
     suspend fun load(context: Context, url: String?): Bitmap? {
         val clean = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         memory.get(clean)?.let { return it }
         return withContext(Dispatchers.IO) {
             memory.get(clean)?.let { return@withContext it }
             when {
-                clean.startsWith("file://") -> {
-                    val path = runCatching { clean.toUri().path }.getOrNull() ?: return@withContext null
+                clean.startsWith("file:") -> {
+                    val path = DuetStorage.filePathFromFileUri(clean)
+                        ?: runCatching { clean.toUri().path }.getOrNull()
+                        ?: return@withContext null
                     val bmp = readLocalImage(File(path)) ?: return@withContext null
                     memory.put(clean, bmp)
                     bmp

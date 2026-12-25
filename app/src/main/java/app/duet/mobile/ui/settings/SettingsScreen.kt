@@ -60,6 +60,7 @@ import app.duet.mobile.settings.AutoSyncPolicy
 import app.duet.mobile.settings.COVER_CACHE_LIMITS_MB
 import app.duet.mobile.settings.EqPreset
 import app.duet.mobile.settings.LoudnessTarget
+import app.duet.mobile.settings.LyricsAutoScroll
 import app.duet.mobile.settings.NotificationTapAction
 import app.duet.mobile.settings.PLAYBACK_SPEED_OPTIONS
 import app.duet.mobile.settings.SOFT_TRANSITION_OPTIONS_SEC
@@ -1891,7 +1892,67 @@ private fun PlaybackSettingsContent(
         }
     }
 
-    // 4. Наушники, автоподмена, рекомендации и сброс
+    // 4. Текст песни
+    SettingsSectionCard(title = "Текст песни") {
+        Text(
+            text = "Автопрокрутка к текущей строчке",
+            color = Color(0xFFF6F4FC),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = settings.lyricsAutoScroll.hint,
+            color = sub,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LyricsAutoScroll.entries.forEach { mode ->
+                val selected = settings.lyricsAutoScroll == mode
+                FilterChip(
+                    selected = selected,
+                    onClick = { AppSettingsStore.setLyricsAutoScroll(mode) },
+                    label = { Text(mode.label, color = if (selected) paper else sky) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+                )
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Не гасить экран на тексте песни",
+                    color = Color(0xFFF6F4FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Экран остаётся включённым, пока открыт экран текста песни",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.lyricsKeepScreenOn,
+                onCheckedChange = { AppSettingsStore.setLyricsKeepScreenOn(it) }
+            )
+        }
+    }
+
+    // 5. Наушники, автоподмена, рекомендации и сброс
     SettingsSectionCard(title = "Поведение") {
         Row(
             modifier = Modifier.fillMaxWidth(),

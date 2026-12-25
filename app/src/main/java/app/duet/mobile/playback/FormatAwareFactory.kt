@@ -58,7 +58,7 @@ private class DeferredStream(
         loading = CoroutineScope(dispatcher).launch {
             try {
                 val url = withContext(Dispatchers.IO) { catalog.onOpen("duet://${item.mediaId}") }
-                val isLocalUri = url.startsWith("content://") || url.startsWith("file://")
+                val isLocalUri = url.startsWith("content://") || url.startsWith("file:")
                 val mime = when {
                     isLocalUri -> null
                     streamFormat(url) == AudioFormat.HLS -> MimeTypes.APPLICATION_M3U8

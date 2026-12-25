@@ -6,11 +6,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveMode
 import app.duet.mobile.downloads.DownloadManager
-import app.duet.mobile.local.LOCAL_ART_PREFIX
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.playbackMessage
@@ -26,12 +26,7 @@ import kotlinx.coroutines.delay
  * Map library tracks to queue media keys (`yandex/<id>`, `preview/<id>`, `vk/<id>`)
  * so covers stay available even for queues restored before `coverUrl` existed in Room.
  */
-private fun isSupportedCoverUri(uri: String?): Boolean =
-    !uri.isNullOrBlank() && (
-        uri.startsWith("https://") ||
-            uri.startsWith("file://") ||
-            uri.startsWith(LOCAL_ART_PREFIX)
-        )
+private fun isSupportedCoverUri(uri: String?): Boolean = CoverCache.isSupportedCoverUri(uri)
 
 internal fun buildCoverLookup(tracks: List<Track>): Map<String, String> {
     if (tracks.isEmpty()) return emptyMap()

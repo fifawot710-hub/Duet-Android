@@ -1,6 +1,9 @@
 package app.duet.mobile.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,18 +24,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
 import app.duet.mobile.lyrics.LyricsRepository
 import app.duet.mobile.lyrics.TrackLyrics
 import app.duet.mobile.lyrics.activeLyricIndex
+import app.duet.mobile.settings.AppSettingsStore
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
 import app.duet.mobile.ui.theme.sub
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -50,10 +57,22 @@ internal fun LyricsPanel(
     BackHandler(onBack = onClose)
 
     val track = state.currentAsTrack()
+    val appSettings by AppSettingsStore.state.collectAsStateWithLifecycle()
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loading by remember(track?.key, reloadNonce) { mutableStateOf(track != null) }
     var lyrics by remember(track?.key, reloadNonce) { mutableStateOf<TrackLyrics?>(null) }
     val scope = rememberCoroutineScope()
+
+    val view = LocalView.current
+    DisposableEffect(view, appSettings.lyricsKeepScreenOn) {
+        if (appSettings.lyricsKeepScreenOn) {
+            val previous = view.keepScreenOn
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = previous }
+        } else {
+            onDispose {}
+        }
+    }
 
     LaunchedEffect(track?.key, reloadNonce) {
         if (track == null) {
@@ -191,6 +210,7 @@ internal fun LyricsPanel(
                         playing = state.playing,
                         seedPos = state.seedPos,
                         seekable = state.seekable,
+                        autoScrollDelayMs = appSettings.lyricsAutoScroll.delayMs,
                         onSeek = { targetMs ->
                             scope.launch {
                                 if (player?.isConnected == true && state.seekable) {
@@ -245,61 +265,132 @@ private fun SyncedLyricsBody(
     playing: Boolean,
     seedPos: Long,
     seekable: Boolean,
+    autoScrollDelayMs: Long?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val livePos = rememberLivePositionMs(player, playing, seedPos, intervalMs = 250L)
     val activeIdx = remember(lyrics.lines, livePos) { activeLyricIndex(lyrics.lines, livePos) }
     val listState = rememberLazyListState()
-    var lastUserScrollMs by remember { mutableLongStateOf(0L) }
+    val scope = rememberCoroutineScope()
+    var isAutoScrolling by remember { mutableStateOf(false) }
+    var userDetached by remember(lyrics) { mutableStateOf(false) }
+    var lastUserScrollMs by remember(lyrics) { mutableLongStateOf(0L) }
+    val latestActiveIdx by rememberUpdatedState(activeIdx)
+
+    suspend fun scrollToActive(index: Int) {
+        if (index < 0) return
+        val target = (index - 2).coerceAtLeast(0)
+        isAutoScrolling = true
+        try {
+            runCatching { listState.animateScrollToItem(target) }
+        } finally {
+            isAutoScrolling = false
+        }
+    }
 
     LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && !isAutoScrolling) {
+            userDetached = true
+            lastUserScrollMs = System.currentTimeMillis()
+        } else if (!listState.isScrollInProgress && !isAutoScrolling && userDetached) {
+            // Start the return countdown from the moment the user stops scrolling.
             lastUserScrollMs = System.currentTimeMillis()
         }
     }
 
-    LaunchedEffect(activeIdx) {
-        if (activeIdx < 0) return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        if (now - lastUserScrollMs < 4_000L) return@LaunchedEffect
-        val target = (activeIdx - 2).coerceAtLeast(0)
-        runCatching { listState.animateScrollToItem(target) }
+    // Auto-return after user scrolls away, using the configured delay (5s / 10s / 30s).
+    LaunchedEffect(userDetached, lastUserScrollMs, autoScrollDelayMs) {
+        val delayMs = autoScrollDelayMs ?: return@LaunchedEffect
+        if (!userDetached || lastUserScrollMs == 0L) return@LaunchedEffect
+        val elapsed = (System.currentTimeMillis() - lastUserScrollMs).coerceAtLeast(0L)
+        val remaining = (delayMs - elapsed).coerceAtLeast(0L)
+        if (remaining > 0L) delay(remaining)
+        if (!listState.isScrollInProgress && userDetached) {
+            userDetached = false
+            scrollToActive(latestActiveIdx)
+        }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(top = 12.dp, bottom = 72.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        itemsIndexed(lyrics.lines, key = { i, line -> "$i:${line.atMs}" }) { index, line ->
-            val isActive = index == activeIdx
-            val isPast = activeIdx >= 0 && index < activeIdx
-            val textColor = when {
-                isActive -> Color(0xFFF6F4FC)
-                isPast -> sub.copy(alpha = 0.55f)
-                else -> Color(0xFFC8C5D6)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isActive) sky.copy(alpha = 0.16f) else Color.Transparent)
-                    .then(
-                        if (seekable) Modifier.clickable {
-                            lastUserScrollMs = 0L
-                            onSeek(line.atMs)
-                        } else Modifier
+    // Follow active line automatically when auto-scroll is enabled and user hasn't scrolled away.
+    LaunchedEffect(activeIdx, autoScrollDelayMs) {
+        if (autoScrollDelayMs == null || activeIdx < 0 || userDetached) return@LaunchedEffect
+        scrollToActive(activeIdx)
+    }
+
+    val activeVisible by remember(listState, activeIdx) {
+        derivedStateOf {
+            if (activeIdx < 0) true
+            else listState.layoutInfo.visibleItemsInfo.any { it.index == activeIdx }
+        }
+    }
+    val showJumpToActive = activeIdx >= 0 && (!activeVisible || (userDetached && autoScrollDelayMs != null))
+
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(lyrics.lines, key = { i, line -> "$i:${line.atMs}" }) { index, line ->
+                val isActive = index == activeIdx
+                val isPast = activeIdx >= 0 && index < activeIdx
+                val textColor = when {
+                    isActive -> Color(0xFFF6F4FC)
+                    isPast -> sub.copy(alpha = 0.55f)
+                    else -> Color(0xFFC8C5D6)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isActive) sky.copy(alpha = 0.16f) else Color.Transparent)
+                        .then(
+                            if (seekable) Modifier.clickable {
+                                userDetached = false
+                                lastUserScrollMs = 0L
+                                onSeek(line.atMs)
+                            } else Modifier
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = line.text,
+                        color = textColor,
+                        fontSize = if (isActive) 20.sp else 17.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        lineHeight = if (isActive) 28.sp else 24.sp
                     )
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showJumpToActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = 14.dp, end = 4.dp)
+        ) {
+            Surface(
+                onClick = {
+                    userDetached = false
+                    lastUserScrollMs = 0L
+                    scope.launch { scrollToActive(latestActiveIdx) }
+                },
+                shape = CircleShape,
+                color = sky,
+                contentColor = paper,
+                shadowElevation = 6.dp
             ) {
                 Text(
-                    text = line.text,
-                    color = textColor,
-                    fontSize = if (isActive) 20.sp else 17.sp,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    lineHeight = if (isActive) 28.sp else 24.sp
+                    text = "К текущей строчке",
+                    color = paper,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
         }

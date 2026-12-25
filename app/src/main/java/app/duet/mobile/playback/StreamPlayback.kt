@@ -12,10 +12,11 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.NetworkMonitor
 import app.duet.mobile.core.Source
 import app.duet.mobile.downloads.DownloadManager
-import app.duet.mobile.local.LOCAL_ART_PREFIX
+import app.duet.mobile.downloads.DuetStorage
 import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.queue.AudioFormat
 import app.duet.mobile.queue.QueueSource
@@ -46,9 +47,9 @@ fun QueueSource.asMediaItem(): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .apply {
                 if (durationMs > 0L) setDurationMs(durationMs)
-                coverUrl?.takeIf {
-                    it.startsWith("https://") || it.startsWith("file://") || it.startsWith(LOCAL_ART_PREFIX)
-                }?.let { setArtworkUri(it.toUri()) }
+                coverUrl?.takeIf(CoverCache::isSupportedCoverUri)
+                    ?.let { DuetStorage.normalizeFileUri(it) ?: it }
+                    ?.let { setArtworkUri(it.toUri()) }
             }
             .build()
     )
