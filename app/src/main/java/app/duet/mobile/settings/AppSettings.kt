@@ -26,7 +26,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 internal enum class NotificationTapAction(val label: String, val description: String) {
@@ -246,6 +248,13 @@ internal fun decodeEqBands(raw: String?, fallback: List<Float> = EqPreset.FLAT.b
     return if (parsed.any { it == null }) fallback else parsed.filterNotNull()
 }
 
+internal fun editEqBand(preset: EqPreset, stored: String?, index: Int, db: Float): String {
+    val bands = if (preset == EqPreset.CUSTOM) decodeEqBands(stored) else preset.bandsDb
+    val current = bands.toMutableList()
+    current[index] = kotlin.math.round(db.coerceIn(-10f, 10f) * 2f) / 2f
+    return encodeEqBands(current)
+}
+
 internal object AppSettingsStore {
     private val KEY_NOTIFICATION_TAP = stringPreferencesKey("notification_tap_action")
     private val KEY_START_TAB = stringPreferencesKey("start_tab")
@@ -293,7 +302,10 @@ internal object AppSettingsStore {
     private val KEY_MIN_LOCAL_DURATION_SEC = intPreferencesKey("min_local_duration_sec")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var dataStore: DataStore<Preferences>? = null
+    @Volatile private var dataStore: DataStore<Preferences>? = null
+    private val writes = Channel<(androidx.datastore.preferences.core.MutablePreferences) -> Unit>(Channel.UNLIMITED)
+    private val errors = Channel<String>(Channel.CONFLATED)
+    val storageErrors = errors.receiveAsFlow()
     private var appContext: Context? = null
 
     private val _state = MutableStateFlow(AppSettings())
@@ -314,8 +326,24 @@ internal object AppSettingsStore {
         )
         dataStore = ds
         scope.launch {
+            for (change in writes) {
+                try {
+                    ds.edit { change(it) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    errors.trySend("Не удалось сохранить настройку. Проверьте свободное место и повторите.")
+                }
+            }
+        }
+        scope.launch {
             ds.data
-                .catch { emit(emptyPreferences()) }
+                .retryWhen { cause, attempt ->
+                    if (cause is kotlinx.coroutines.CancellationException) throw cause
+                    if (attempt == 0L) errors.trySend("Не удалось прочитать настройки. Повторяем попытку.")
+                    kotlinx.coroutines.delay(1000L * (attempt + 1).coerceAtMost(15))
+                    true
+                }
                 .collect { prefs ->
                     val eqPreset = EqPreset.fromName(prefs[KEY_EQ_PRESET])
                     val eqBands = if (eqPreset == EqPreset.CUSTOM) {
@@ -435,13 +463,11 @@ internal object AppSettingsStore {
 
     fun setEqBandDb(bandIndex: Int, db: Float) {
         if (bandIndex !in 0 until 5) return
-        val snapped = kotlin.math.round(db.coerceIn(-10f, 10f) * 2f) / 2f
-        val current = _state.value.eqBandsDb.toMutableList()
-        while (current.size < 5) current.add(0f)
-        current[bandIndex] = snapped
+        if (!db.isFinite()) return
         update { prefs ->
+            val preset = EqPreset.fromName(prefs[KEY_EQ_PRESET])
+            prefs[KEY_EQ_BANDS] = editEqBand(preset, prefs[KEY_EQ_BANDS], bandIndex, db)
             prefs[KEY_EQ_PRESET] = EqPreset.CUSTOM.name
-            prefs[KEY_EQ_BANDS] = encodeEqBands(current)
         }
     }
 
@@ -512,9 +538,8 @@ internal object AppSettingsStore {
     }
 
     private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        val ds = dataStore ?: return
-        scope.launch {
-            runCatching { ds.edit(block) }
+        if (dataStore == null || writes.trySend(block).isFailure) {
+            errors.trySend("Настройки пока недоступны. Повторите попытку.")
         }
     }
 }

@@ -1,6 +1,7 @@
 package app.duet.mobile.downloads
 
-import java.io.ByteArrayOutputStream
+import app.duet.mobile.core.readBounded
+import app.duet.mobile.core.requireCompleteBody
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -92,6 +93,7 @@ internal object VkHlsDownloader {
                 }
                 !line.startsWith("#") -> {
                     val segUrl = resolveUrl(baseUri, line)
+                    if (segments.size >= 10000) throw IOException("Слишком длинный плейлист")
                     segments.add(HlsSegment(segUrl, keyUrl, sequence, explicitIv))
                     sequence++
                 }
@@ -310,8 +312,10 @@ internal object VkHlsDownloader {
         isCancelled: () -> Boolean,
         onProgress: (fraction: Float, bytes: Long) -> Unit
     ): HlsResult {
-        val (playlistBytes, finalPlaylistUrl) = fetchBytes(playlistUrl, isCancelled)
-        val segments = parsePlaylist(playlistBytes.toString(Charsets.UTF_8), finalPlaylistUrl)
+        val segments = resolvePlaylist(playlistUrl) { url ->
+            val (bytes, resolved) = fetchBytes(url, isCancelled, 1024 * 1024)
+            bytes.toString(Charsets.UTF_8) to resolved
+        }
         if (segments.isEmpty()) throw IOException("Пустой плейлист HLS")
 
         val keys = HashMap<String, ByteArray>()
@@ -320,10 +324,10 @@ internal object VkHlsDownloader {
 
         for ((index, seg) in segments.withIndex()) {
             if (isCancelled()) throw CancellationException("Загрузка отменена")
-            val (segBytes, _) = fetchBytes(seg.url, isCancelled)
+            val (segBytes, _) = retrySegment(isCancelled) { fetchBytes(seg.url, isCancelled) }
             val plain = if (seg.keyUrl != null) {
                 val key = keys.getOrPut(seg.keyUrl) {
-                    val (k, _) = fetchBytes(seg.keyUrl, isCancelled)
+                    val (k, _) = fetchBytes(seg.keyUrl, isCancelled, 16)
                     if (k.size != 16) throw IOException("Неверный размер ключа AES (${k.size})")
                     k
                 }
@@ -339,20 +343,53 @@ internal object VkHlsDownloader {
         return demuxer.finish()
     }
 
+    /** One audio rendition; neither recursive masters nor endless live playlists. */
+    internal fun resolvePlaylist(start: String, read: (String) -> Pair<String, String>): List<HlsSegment> {
+        var url = start
+        val visited = hashSetOf<String>()
+        repeat(3) {
+            if (!visited.add(url)) throw IOException("Циклический плейлист HLS")
+            val (text, resolved) = read(url)
+            val lines = text.trimStart('\uFEFF').lineSequence().map { it.trim() }
+            if (lines.firstOrNull { it.isNotBlank() } != "#EXTM3U") throw IOException("Неверный плейлист HLS")
+            val audio = lines.filter { it.startsWith("#EXT-X-MEDIA:") && "TYPE=AUDIO" in it }
+                .mapNotNull { EXT_KEY_URI_REGEX.find(it)?.groupValues?.get(1) }.firstOrNull()
+            val variant = lines.dropWhile { !it.startsWith("#EXT-X-STREAM-INF:") }
+                .drop(1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }
+            val target = audio ?: variant ?: return parsePlaylist(text.trimStart('\uFEFF'), resolved)
+            url = resolveUrl(URI(resolved), target)
+        }
+        throw IOException("Слишком много вложенных плейлистов HLS")
+    }
+
+    // Only retry transient transport failures before any bytes reach the output.
+    internal fun <T> retrySegment(cancelled: () -> Boolean, fetch: () -> T): T {
+        for (attempt in 1..3) {
+            if (cancelled()) throw CancellationException()
+            try {
+                return fetch()
+            } catch (e: IOException) {
+                if (attempt == 3 || (e !is java.net.SocketTimeoutException &&
+                    e !is java.net.SocketException && e !is java.io.EOFException)) throw e
+                Thread.sleep(200L * attempt)
+            }
+        }
+        error("Unreachable")
+    }
+
     private fun resolveUrl(base: URI, target: String): String {
         val resolved = base.resolve(target).toASCIIString()
-        if (!resolved.startsWith("https://", ignoreCase = true) &&
-            !resolved.startsWith("http://", ignoreCase = true)
-        ) {
+        if (!resolved.startsWith("https://", ignoreCase = true)) {
             throw IOException("Некорректная схема адреса HLS")
         }
         return resolved
     }
 
-    private fun fetchBytes(url: String, isCancelled: () -> Boolean): Pair<ByteArray, String> {
+    private fun fetchBytes(url: String, isCancelled: () -> Boolean, limit: Int = 8 * 1024 * 1024): Pair<ByteArray, String> {
         var currentUrl = url
         for (hop in 0..4) {
             if (isCancelled()) throw CancellationException("Загрузка отменена")
+            if (!currentUrl.startsWith("https://", true)) throw IOException("Требуется HTTPS")
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection)
             var nextUrl: String? = null
             try {
@@ -360,6 +397,7 @@ internal object VkHlsDownloader {
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 20_000
                 conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept-Encoding", "identity")
                 conn.setRequestProperty("User-Agent", USER_AGENT)
                 conn.setRequestProperty("Referer", REFERER)
                 val code = conn.responseCode
@@ -367,18 +405,9 @@ internal object VkHlsDownloader {
                     val loc = conn.getHeaderField("Location")
                         ?: throw IOException("Пустой редирект ($code)")
                     nextUrl = URI(currentUrl).resolve(loc).toASCIIString()
-                } else if (code in 200..299) {
-                    val body = conn.inputStream.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(16_384)
-                        while (true) {
-                            if (isCancelled()) throw CancellationException("Загрузка отменена")
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    }
+                } else if (code == 200 && conn.getHeaderField("Content-Range") == null) {
+                    val body = conn.inputStream.use { it.readBounded(limit, isCancelled) }
+                    requireCompleteBody(conn.contentLengthLong, body.size.toLong())
                     return body to currentUrl
                 } else {
                     throw IOException("Сервер ответил $code")

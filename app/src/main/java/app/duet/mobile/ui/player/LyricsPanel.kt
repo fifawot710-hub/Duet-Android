@@ -58,7 +58,8 @@ internal fun LyricsPanel(
 
     val track = state.currentAsTrack()
     val appSettings by AppSettingsStore.state.collectAsStateWithLifecycle()
-    var reloadNonce by remember { mutableIntStateOf(0) }
+    var reloadNonce by remember(track?.key) { mutableIntStateOf(0) }
+    var sessionError by remember(track?.key, reloadNonce) { mutableStateOf(false) }
     var loading by remember(track?.key, reloadNonce) { mutableStateOf(track != null) }
     var lyrics by remember(track?.key, reloadNonce) { mutableStateOf<TrackLyrics?>(null) }
     val scope = rememberCoroutineScope()
@@ -81,8 +82,13 @@ internal fun LyricsPanel(
             return@LaunchedEffect
         }
         loading = true
-        lyrics = LyricsRepository.default.load(track, force = reloadNonce > 0)
-        loading = false
+        try {
+            lyrics = LyricsRepository.default.load(track, force = reloadNonce > 0)
+        } catch (_: app.duet.mobile.sources.SessionExpiredError) {
+            sessionError = true
+        } finally {
+            loading = false
+        }
     }
 
     Surface(
@@ -182,13 +188,14 @@ internal fun LyricsPanel(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "Текст песни не найден",
+                                text = if (sessionError) "Не удалось получить текст" else "Текст песни не найден",
                                 color = Color(0xFFF6F4FC),
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Проверили Яндекс Музыку, VK и открытую базу LRCLIB.",
+                                text = if (sessionError) "Проверьте вход в Яндекс Музыку в настройках аккаунтов."
+                                    else "Для этой записи текст пока недоступен.",
                                 color = sub,
                                 fontSize = 13.sp
                             )

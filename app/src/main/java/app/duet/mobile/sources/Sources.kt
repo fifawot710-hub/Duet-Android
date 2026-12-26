@@ -452,12 +452,13 @@ internal object Sources {
     /** Open the service's sign-in window and wait for its answer; null when the user closed it. */
     suspend fun signIn(service: Source): SignedIn? {
         val window = SignIn(service)
-        signing.value = window
+        if (!signing.compareAndSet(null, window)) return null
         return try {
-            window.done.await()
+            kotlinx.coroutines.withTimeoutOrNull(15 * 60_000L) { window.done.await() }
         } finally {
-            if (signing.value === window) signing.value = null
-            window.released.await()
+            window.done.complete(null)
+            signing.compareAndSet(window, null)
+            kotlinx.coroutines.withTimeoutOrNull(5000L) { window.released.await() }
         }
     }
 

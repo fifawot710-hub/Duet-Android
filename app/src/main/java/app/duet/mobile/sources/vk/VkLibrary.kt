@@ -15,7 +15,25 @@ private const val MAX_PAGES = 60
 private const val PAGE_CONCURRENCY = 4
 private const val MAX_MISSING_PERCENT = 2
 
-internal class VkAudioPage(val tracks: List<Track>, val total: Int)
+internal class VkAudioPage(val tracks: List<Track>, val total: Int, val received: Int = tracks.size)
+
+/** Collection pages count rows on the server, including records omitted by the parser. */
+internal suspend fun loadVkCollection(fetch: suspend (Int) -> VkAudioPage): List<Track> {
+    val result = linkedMapOf<String, Track>()
+    var offset = 0
+    repeat(MAX_PAGES) {
+        val page = fetch(offset)
+        val before = result.size
+        for (track in page.tracks) result.putIfAbsent(track.id, track)
+        if (page.received !in 0..VK_PAGE_SIZE) throw java.io.IOException("Неверный размер страницы VK")
+        offset += page.received
+        if (offset >= page.total) return result.values.toList()
+        if (page.received == 0 || (page.tracks.isNotEmpty() && result.size == before)) {
+            throw java.io.IOException("VK вернул неполную подборку. Повторите загрузку.")
+        }
+    }
+    throw java.io.IOException("В подборке VK больше ${MAX_PAGES * VK_PAGE_SIZE} треков")
+}
 
 /** The counter can include unavailable tracks. Never use global tolerance to excuse
  * a missing page, a repeated page or a changing total during a paginated read. */

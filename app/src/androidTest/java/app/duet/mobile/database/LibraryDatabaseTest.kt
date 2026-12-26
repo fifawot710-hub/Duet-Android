@@ -11,6 +11,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryDatabaseTest {
+    @Test fun rollbackOnPlaylistFailureAndFolderReattach() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(app, LibraryDatabase::class.java).build()
+        try {
+            val dao = db.duetPlaylists()
+            val list = DuetPlaylistRow("p", "List", 1, 1)
+            val row = DuetPlaylistTrackRow("p", "LOCAL:a", 0, "LOCAL", "a", "Test", "A", 45000L)
+            val second = row.copy(trackKey = "LOCAL:b", trackId = "b")
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_second BEFORE INSERT ON duet_playlist_tracks " +
+                    "WHEN NEW.trackKey = 'LOCAL:b' BEGIN SELECT RAISE(ABORT, 'test'); END"
+            )
+            assertTrue(runCatching { dao.createWithTracks(list, listOf(row, second)) }.isFailure)
+            assertTrue(dao.getPlaylists().isEmpty())
+            assertTrue(dao.getTracks("p").isEmpty())
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_second")
+            assertEquals(2, dao.createWithTracks(list, listOf(row, row, second)))
+            assertEquals(listOf("a", "b"), dao.getTracks("p").map { it.trackId })
+            val local = db.localAudio()
+            val folder = LocalFolderRow("tree://test", "Test", "ALWAYS_IN_LIBRARY", 1, 2, 1)
+            local.insertFolder(folder)
+            local.replaceFolderTracks(folder.treeUri, listOf(
+                LocalTrackRow("a", folder.treeUri, "content://test/a", "a.mp3", "Track", "Artist", durationMs = 45000)
+            ), 2L)
+            local.insertFolder(folder)
+            assertNotNull(local.findById("a"))
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun persistedLibraryRollbackAndIsolation() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "test-library-${UUID.randomUUID()}.db"
@@ -106,7 +137,7 @@ class LibraryDatabaseTest {
                         completedAtMs = 5000L
                     )
                 )
-                db1.localAudio().upsertFolder(LocalFolderRow("tree://rare", "Редкое", "ALWAYS_IN_LIBRARY", 1000L, 2000L, 1))
+                db1.localAudio().insertFolder(LocalFolderRow("tree://rare", "Редкое", "ALWAYS_IN_LIBRARY", 1000L, 2000L, 1))
                 db1.localAudio().replaceFolderTracks(
                     "tree://rare",
                     listOf(LocalTrackRow("loc1", "tree://rare", "uri://loc1", "song.mp3", "Редкий", "Артист", durationMs = 150_000L)),

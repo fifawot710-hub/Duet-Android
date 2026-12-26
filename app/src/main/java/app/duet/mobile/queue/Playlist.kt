@@ -36,7 +36,23 @@ internal data class PlaybackPlan(val items: List<QueueSource>, val start: Int)
 internal fun Track.isDirectlyPlayable(connected: Set<Source>, offlineReadyKeys: Set<String> = emptySet()): Boolean =
     available && (source == Source.LOCAL || source in connected || key in offlineReadyKeys)
 
-/** Snapshot only the displayed, playable tracks. A preview is never part of a full queue. */
+/** Global search can select a recording outside favorites. Never substitute by title. */
+internal fun favoritePlayback(
+    order: List<Track>, selected: Track, connected: Set<Source>, offlineReadyKeys: Set<String>,
+    offline: Boolean, allowOutside: Boolean = false
+): PlaybackPlan? {
+    if (offline && !selected.isDirectlyPlayable(emptySet(), offlineReadyKeys)) return null
+    val inOrder = order.indexOfFirst { it.key == selected.key }
+    val tracks = when {
+        inOrder < 0 && !allowOutside -> return null
+        inOrder < 0 -> listOf(selected) + order
+        allowOutside && !order[inOrder].available -> order.toMutableList().apply { set(inOrder, selected) }
+        else -> order
+    }
+    return playlist(tracks, selected, if (offline) emptySet() else connected, offlineReadyKeys)
+}
+
+/** Snapshot only the playable tracks. A preview is never part of a full queue. */
 internal fun playlist(
     visible: List<Track>,
     selected: Track,

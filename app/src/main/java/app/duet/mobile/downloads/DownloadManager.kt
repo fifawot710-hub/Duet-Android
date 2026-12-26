@@ -27,6 +27,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,12 +47,7 @@ internal const val DOWNLOAD_STATUS_DOWNLOADING = "DOWNLOADING"
 internal const val DOWNLOAD_STATUS_DONE = "DONE"
 internal const val DOWNLOAD_STATUS_FAILED = "FAILED"
 
-internal data class DownloadsSnapshot(
-    val items: List<DownloadedTrackRow> = emptyList(),
-    val progressByTrackKey: Map<String, Float> = emptyMap(),
-    val paused: Boolean = false,
-    val waitingForWifi: Boolean = false
-) {
+internal class DownloadIndex(val items: List<DownloadedTrackRow> = emptyList()) {
     val doneItems: List<DownloadedTrackRow> = items.filter { it.status == DOWNLOAD_STATUS_DONE }
     val activeItems: List<DownloadedTrackRow> = items.filter {
         it.status == DOWNLOAD_STATUS_DOWNLOADING || it.status == DOWNLOAD_STATUS_QUEUED
@@ -55,6 +59,27 @@ internal data class DownloadsSnapshot(
     val totalBytes: Long = doneItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     val doneCount: Int = doneItems.size
     val activeCount: Int = activeItems.size
+}
+
+internal data class DownloadsSnapshot(
+    val index: DownloadIndex = DownloadIndex(),
+    val progressByTrackKey: Map<String, Float> = emptyMap(),
+    val paused: Boolean = false,
+    val waitingForWifi: Boolean = false,
+    val workers: Int = 0,
+    val pauseReason: String? = null,
+    val starting: Boolean = false
+) {
+    val items get() = index.items
+    val doneItems get() = index.doneItems
+    val activeItems get() = index.activeItems
+    val failedItems get() = index.failedItems
+    val doneTrackKeys get() = index.doneTrackKeys
+    val doneMediaKeys get() = index.doneMediaKeys
+    val byTrackKey get() = index.byTrackKey
+    val totalBytes get() = index.totalBytes
+    val doneCount get() = index.doneCount
+    val activeCount get() = index.activeCount
     val isRunning: Boolean = activeCount > 0 && !paused && !waitingForWifi
 }
 
@@ -68,6 +93,14 @@ internal object DownloadManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val _indexReady = MutableStateFlow(false)
+    val indexReady = _indexReady.asStateFlow()
+
+    // One coordinator owns job lifetimes and all user commands. Workers never wait for it.
+    private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private fun command(block: suspend () -> Unit) {
+        commands.trySend(block).getOrThrow()
+    }
     private val progressMap = ConcurrentHashMap<String, Float>()
     private val completedByMedia = ConcurrentHashMap<String, DownloadedTrackRow>()
     private val completedByTrack = ConcurrentHashMap<String, DownloadedTrackRow>()
@@ -78,6 +111,7 @@ internal object DownloadManager {
     @Volatile private var appContext: Context? = null
     @Volatile private var dao: DownloadDao? = null
     @Volatile private var pausedFlag = false
+    @Volatile private var pauseReason: String? = null
     @Volatile private var waitingWifiFlag = false
     @Volatile private var initialized = false
 
@@ -94,62 +128,59 @@ internal object DownloadManager {
         initialized = true
 
         scope.launch {
-            runCatching { downloadDao.markInterruptedAsFailed() }
-            pruneMissingFilesInternal()
-            downloadDao.observeAll().collect { rows ->
-                syncFastLookup(rows)
-                publish(rows)
-                maybePump()
-            }
-        }
-        scope.launch {
-            NetworkMonitor.status.collect { net ->
-                val wifiOnly = AppSettingsStore.state.value.downloadWifiOnly
-                if (wifiOnly && !net.isWifi) {
-                    if (activeJobs.isNotEmpty() || _state.value.activeCount > 0) {
-                        waitingWifiFlag = true
-                        cancelRunningJobsOnly()
-                        publish()
-                    }
-                } else if (waitingWifiFlag) {
-                    waitingWifiFlag = false
+            for (action in commands) {
+                try {
+                    action()
                     publish()
                     maybePump()
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    DiagnosticsLog.record("DOWNLOAD", "Queue error: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+        command { downloadDao.markInterruptedAsFailed() }
+        scope.launch {
+            downloadDao.observeAll().collect { rows ->
+                syncFastLookup(rows)
+                publish(DownloadIndex(rows))
+                if (!_indexReady.value) {
+                    _indexReady.value = true
+                    command { verifyFilesAsync() }
                 }
             }
         }
         scope.launch {
-            AppSettingsStore.state.collect { settings ->
-                if (!settings.downloadWifiOnly && waitingWifiFlag) {
-                    waitingWifiFlag = false
-                    publish()
-                    maybePump()
-                } else if (settings.downloadWifiOnly && !NetworkMonitor.status.value.isWifi &&
-                    (_state.value.activeCount > 0)
-                ) {
-                    waitingWifiFlag = true
-                    cancelRunningJobsOnly()
-                    publish()
+            combine(NetworkMonitor.status, AppSettingsStore.state, AppSettingsStore.loaded) { net, settings, loaded ->
+                loaded && (!settings.downloadWifiOnly || net.isWifi)
+            }.distinctUntilChanged().collect { allowed ->
+                command {
+                    waitingWifiFlag = !allowed
+                    if (!allowed) stopJobs()
                 }
             }
         }
     }
 
-    fun enqueue(tracks: List<Track>): Int {
-        val d = dao ?: return 0
-        val candidates = tracks.filter { it.source.isOnlineService && it.available }
+    fun enqueue(tracks: List<Track>, onDone: (Int?) -> Unit) = command {
+        val added = runCatching { enqueueNow(tracks) }.getOrNull()
+        withContext(Dispatchers.Main) { onDone(added) }
+    }
+
+    private fun enqueueNow(tracks: List<Track>): Int {
+        val d = checkNotNull(dao)
+        val candidates = tracks.filter { it.source.isOnlineService && it.available }.distinctBy { it.key }
         if (candidates.isEmpty()) return 0
-        pausedFlag = false
         var addedCount = 0
         val now = System.currentTimeMillis()
         val toInsert = ArrayList<DownloadedTrackRow>()
-        val existing = _state.value.byTrackKey
+        val existing = d.getAll().associateBy { it.trackKey }
 
         for (track in candidates) {
             val cur = existing[track.key]
             if (cur != null && (cur.status == DOWNLOAD_STATUS_DONE ||
                     cur.status == DOWNLOAD_STATUS_DOWNLOADING ||
-                    cur.status == DOWNLOAD_STATUS_QUEUED)
+                    cur.status == DOWNLOAD_STATUS_QUEUED || !mayRetry(cur))
             ) {
                 continue
             }
@@ -175,113 +206,83 @@ internal object DownloadManager {
         }
 
         if (toInsert.isNotEmpty()) {
-            scope.launch {
-                runCatching { d.upsertAll(toInsert) }
-                ensureForegroundService()
-                maybePump()
-            }
+            d.upsertAll(toInsert)
+            pausedFlag = false
         }
         return addedCount
     }
 
-    fun pauseAll() {
+    fun pauseAll() = pauseWithReason(null)
+
+    fun pauseWithReason(reason: String?) = command {
+        pauseReason = reason
         pausedFlag = true
-        cancelRunningJobsOnly()
-        val d = dao
-        scope.launch {
-            if (d != null) {
-                for (row in _state.value.items) {
-                    if (row.status == DOWNLOAD_STATUS_DOWNLOADING) {
-                        runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_QUEUED, null) }
-                    }
-                }
-            }
-            publish()
-        }
-    }
-
-    fun resumeAll() {
-        pausedFlag = false
-        waitingWifiFlag = AppSettingsStore.state.value.downloadWifiOnly && !NetworkMonitor.status.value.isWifi
         publish()
-        if (!waitingWifiFlag) {
-            ensureForegroundService()
-            maybePump()
+        stopJobs()
+    }
+
+    fun resumeAll() = command { pausedFlag = false }
+
+    private fun mayRetry(row: DownloadedTrackRow): Boolean =
+        row.fileUri.isBlank() || DuetStorage.audioExists(checkNotNull(appContext), row.fileUri) == false
+
+    fun retry(trackKey: String) = command {
+        val d = checkNotNull(dao)
+        val row = d.findByTrackKey(trackKey) ?: return@command
+        if (row.status == DOWNLOAD_STATUS_FAILED && mayRetry(row)) {
+            d.retryMissing(trackKey)
+            pausedFlag = false
         }
     }
 
-    fun retry(trackKey: String) {
-        val d = dao ?: return
+    fun retryAllFailed() = command {
+        val d = checkNotNull(dao)
+        for (row in d.getAll().filter { it.status == DOWNLOAD_STATUS_FAILED && mayRetry(it) }) {
+            d.retryMissing(row.trackKey)
+        }
         pausedFlag = false
-        scope.launch {
-            runCatching { d.updateStatus(trackKey, DOWNLOAD_STATUS_QUEUED, null) }
-            ensureForegroundService()
-            maybePump()
-        }
     }
 
-    fun retryAllFailed() {
-        val d = dao ?: return
-        pausedFlag = false
-        scope.launch {
-            val failed = d.getAll().filter { it.status == DOWNLOAD_STATUS_FAILED }
-            for (row in failed) {
-                runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_QUEUED, null) }
+    fun cancelPendingAndFailed(onDone: (Boolean) -> Unit = {}) = command {
+        val ok = runCatching {
+            stopJobs()
+            checkNotNull(dao).deletePendingAndFailed()
+        }.isSuccess
+        pausedFlag = !ok
+        withContext(Dispatchers.Main) { onDone(ok) }
+    }
+
+    fun remove(trackKey: String, onDone: (Boolean) -> Unit = {}) = removeMatching(trackKey, onDone)
+    fun removeAll(onDone: (Boolean) -> Unit = {}) = removeMatching(null, onDone)
+
+    private fun removeMatching(key: String?, onDone: (Boolean) -> Unit) = command {
+        val ok = runCatching {
+            stopJobs(key)
+            val d = checkNotNull(dao)
+            val ctx = checkNotNull(appContext)
+            val rows = if (key == null) d.getAll() else listOfNotNull(d.findByTrackKey(key))
+            var success = true
+            for (row in rows) {
+                if (DuetStorage.deleteAudioFile(ctx, row.fileUri) &&
+                    DuetStorage.deleteLocalAuxFile(row.coverLocalPath) &&
+                    DuetStorage.deleteLocalAuxFile(row.lyricsPath)
+                ) {
+                    d.deleteByTrackKey(row.trackKey)
+                } else success = false
             }
-            if (failed.isNotEmpty()) {
-                ensureForegroundService()
-                maybePump()
-            }
-        }
+            success
+        }.getOrDefault(false)
+        if (!ok) pausedFlag = true
+        withContext(Dispatchers.Main) { onDone(ok) }
     }
 
-    fun cancelPendingAndFailed() {
-        cancelRunningJobsOnly()
-        pausedFlag = false
-        waitingWifiFlag = false
-        val d = dao ?: return
-        scope.launch {
-            runCatching { d.deletePendingAndFailed() }
-            publish()
-        }
-    }
-
-    fun remove(trackKey: String) {
-        activeJobs.remove(trackKey)?.cancel()
-        progressMap.remove(trackKey)
-        val d = dao ?: return
-        val ctx = appContext ?: return
-        scope.launch {
-            val row = runCatching { d.findByTrackKey(trackKey) }.getOrNull()
-            if (row != null) {
-                DuetStorage.deleteAudioFile(ctx, row.fileUri)
-                DuetStorage.deleteLocalAuxFile(row.coverLocalPath)
-                DuetStorage.deleteLocalAuxFile(row.lyricsPath)
-            }
-            runCatching { d.deleteByTrackKey(trackKey) }
-        }
-    }
-
-    fun removeAll() {
-        cancelRunningJobsOnly()
-        pausedFlag = false
-        waitingWifiFlag = false
-        val d = dao ?: return
-        val ctx = appContext ?: return
-        scope.launch {
-            val all = runCatching { d.getAll() }.getOrDefault(emptyList())
-            for (row in all) {
-                DuetStorage.deleteAudioFile(ctx, row.fileUri)
-                DuetStorage.deleteLocalAuxFile(row.coverLocalPath)
-                DuetStorage.deleteLocalAuxFile(row.lyricsPath)
-            }
-            runCatching { d.deleteAll() }
-        }
-    }
-
+    @Synchronized
     fun verifyFilesAsync() {
-        scope.launch { pruneMissingFilesInternal() }
+        if (verification?.isActive == true) return
+        verification = scope.launch { pruneMissingFilesInternal() }
     }
+
+    private var verification: Job? = null
 
     /** Fast lookup used by Media3 resolver on IO thread before touching network. */
     fun resolveOfflineUriBlocking(mediaKey: String): String? {
@@ -290,15 +291,13 @@ internal object DownloadManager {
             ?: dao?.let { runCatching { it.findDoneByMediaKey(mediaKey) }.getOrNull() }
             ?: return null
         if (row.fileUri.isBlank()) return null
-        if (DuetStorage.verifyAudioExists(ctx, row.fileUri)) return row.fileUri
-        // File was deleted externally from Music/Duet — mark as missing so playback can fall back cleanly.
-        completedByMedia.remove(mediaKey)
-        completedByTrack.remove(row.trackKey)
-        dao?.let { d ->
-            scope.launch {
-                runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Файл удалён с устройства") }
-            }
+        when (DuetStorage.audioExists(ctx, row.fileUri)) {
+            true -> return row.fileUri
+            null -> return null
+            false -> Unit
         }
+        // File was deleted externally from Music/Duet — mark as missing so playback can fall back cleanly.
+        command { dao?.markMissing(row.trackKey, row.fileUri) }
         return null
     }
 
@@ -359,76 +358,77 @@ internal object DownloadManager {
         completedByTrack.keys.retainAll(validTrack)
     }
 
-    private fun publish(items: List<DownloadedTrackRow> = _state.value.items) {
-        _state.value = DownloadsSnapshot(
-            items = items,
-            progressByTrackKey = HashMap(progressMap),
-            paused = pausedFlag,
-            waitingForWifi = waitingWifiFlag
-        )
+    @Synchronized
+    private fun publish(index: DownloadIndex? = null) {
+        _state.value = DownloadsSnapshot(index ?: _state.value.index, HashMap(progressMap), pausedFlag, waitingWifiFlag, activeJobs.size, if (pausedFlag) pauseReason else null, starting)
     }
 
-    private fun cancelRunningJobsOnly() {
-        val keys = activeJobs.keys.toList()
-        for (k in keys) {
-            activeJobs.remove(k)?.cancel()
+    private suspend fun stopJobs(key: String? = null) {
+        val stopping = activeJobs.filterKeys { key == null || key == it }
+        stopping.values.forEach { it.cancel() }
+        stopping.values.joinAll()
+        for (k in stopping.keys) {
+            activeJobs.remove(k)
             progressMap.remove(k)
+            dao?.requeueInterrupted(k)
         }
     }
 
-    @Synchronized
+    @Volatile private var starting = false
+
     private fun maybePump() {
         val d = dao ?: return
-        if (pausedFlag) return
-        val settings = AppSettingsStore.state.value
-        val net = NetworkMonitor.status.value
-        val queued = _state.value.items.filter { it.status == DOWNLOAD_STATUS_QUEUED }
-        if (queued.isEmpty()) return
-
-        if (settings.downloadWifiOnly && !net.isWifi) {
-            if (!waitingWifiFlag) {
-                waitingWifiFlag = true
-                publish()
-            }
-            return
-        }
-        if (waitingWifiFlag) {
-            waitingWifiFlag = false
-            publish()
-        }
-
+        if (pausedFlag || !_indexReady.value || !AppSettingsStore.loaded.value || waitingWifiFlag) return
+        if (AppSettingsStore.state.value.downloadWifiOnly && !NetworkMonitor.status.value.isWifi) return
         val slots = MAX_CONCURRENCY - activeJobs.size
         if (slots <= 0) return
-
-        var startedAny = false
-        for (row in queued) {
-            if (activeJobs.size >= MAX_CONCURRENCY) break
-            if (activeJobs.containsKey(row.trackKey)) continue
-            val job = scope.launch {
-                try {
-                    runOne(row, d)
-                } finally {
-                    activeJobs.remove(row.trackKey)
-                    progressMap.remove(row.trackKey)
-                    publish()
-                    maybePump()
-                }
+        val queued = d.nextQueued(slots)
+        if (queued.isEmpty()) return
+        pauseReason = null
+        starting = true
+        publish()
+        try {
+            if (activeJobs.isEmpty() && !ensureForegroundService()) {
+                pausedFlag = true
+                pauseReason = "Android запретил фоновую загрузку. Откройте Дуэт и нажмите «Продолжить»."
+                return
             }
-            activeJobs[row.trackKey] = job
-            startedAny = true
+            for (row in queued) {
+                if (activeJobs.containsKey(row.trackKey)) continue
+                d.updateStatus(row.trackKey, DOWNLOAD_STATUS_DOWNLOADING, null)
+                val job = scope.launch(start = CoroutineStart.LAZY) { runOne(row, d) }
+                activeJobs[row.trackKey] = job
+                job.invokeOnCompletion {
+                    command {
+                        if (activeJobs[row.trackKey] === job) {
+                            activeJobs.remove(row.trackKey)
+                            progressMap.remove(row.trackKey)
+                        }
+                    }
+                }
+                job.start()
+            }
+        } finally {
+            starting = false
+            publish()
         }
-        if (startedAny) ensureForegroundService()
     }
 
     private suspend fun runOne(row: DownloadedTrackRow, d: DownloadDao) {
         val ctx = appContext ?: return
-        val service = runCatching { Source.valueOf(row.service) }.getOrNull() ?: return
+        val service = runCatching { Source.valueOf(row.service) }.getOrNull() ?: run {
+            runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Неизвестный сервис") }
+            return
+        }
+        val worker = currentCoroutineContext()
         var tempFile: File? = null
+        var publishedUri: String? = null
+        var savedCover: String? = null
+        var savedLyrics: String? = null
         try {
             if (!DuetStorage.hasEnoughStorage(ctx)) {
                 throw IOException("Недостаточно свободного места (< 150 МБ)")
             }
-            d.updateStatus(row.trackKey, DOWNLOAD_STATUS_DOWNLOADING, null)
             progressMap[row.trackKey] = 0f
             publish()
 
@@ -445,7 +445,7 @@ internal object DownloadManager {
                     VkHlsDownloader.downloadToStream(
                         playlistUrl = streamUrl,
                         output = out,
-                        isCancelled = { pausedFlag || waitingWifiFlag || !activeJobs.containsKey(row.trackKey) },
+                        isCancelled = { !worker.isActive },
                         onProgress = { frac, _ ->
                             val now = System.currentTimeMillis()
                             if (now - lastReportMs >= PROGRESS_THROTTLE_MS) {
@@ -461,7 +461,7 @@ internal object DownloadManager {
                 extension = downloadDirectHttp(
                     url = streamUrl,
                     targetFile = tmp,
-                    isCancelled = { pausedFlag || waitingWifiFlag || !activeJobs.containsKey(row.trackKey) },
+                    isCancelled = { !worker.isActive },
                     onProgress = { frac ->
                         val now = System.currentTimeMillis()
                         if (now - lastReportMs >= PROGRESS_THROTTLE_MS) {
@@ -473,6 +473,7 @@ internal object DownloadManager {
                 )
             }
 
+            worker.ensureActive()
             val fileName = DuetStorage.buildDownloadFileName(row.artist, row.title, row.trackId, extension)
             val published = DuetStorage.publishToMusicDuet(
                 context = ctx,
@@ -485,8 +486,12 @@ internal object DownloadManager {
                 tempFile = tmp
             )
 
+            publishedUri = published.fileUri
+            worker.ensureActive()
             // Save offline cover & lyrics so airplane mode keeps artwork and synced karaoke lyrics.
             val localCover = DuetStorage.saveOfflineCover(ctx, row.trackKey, row.coverUrl)
+            savedCover = localCover
+            worker.ensureActive()
             val trackObj = runCatching {
                 Track(service, row.trackId, row.title, row.artist, row.durationMs, row.albumId, true, row.coverUrl)
             }.getOrNull()
@@ -495,6 +500,8 @@ internal object DownloadManager {
                     ?.let { DuetStorage.saveOfflineLyrics(ctx, row.trackKey, it) }
             }
 
+            savedLyrics = localLyrics
+            worker.ensureActive()
             val completed = row.copy(
                 coverLocalPath = localCover,
                 lyricsPath = localLyrics,
@@ -506,17 +513,26 @@ internal object DownloadManager {
                 completedAtMs = System.currentTimeMillis()
             )
             d.upsert(completed)
+            publishedUri = null
             DiagnosticsLog.record("DOWNLOAD", "Completed ${service.name} (${published.sizeBytes / 1024} KB)")
         } catch (e: CancellationException) {
-            if (pausedFlag || waitingWifiFlag) {
-                runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_QUEUED, null) }
-            }
+            if (worker.isActive) runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Загрузка прервана") }
             throw e
         } catch (e: Exception) {
-            val msg = e.message?.take(120)?.ifBlank { null } ?: "Ошибка скачивания"
+            worker.ensureActive()
+            val msg = "Ошибка скачивания"
             DiagnosticsLog.record("DOWNLOAD", "Failed ${service.name}: $msg")
             runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, msg) }
         } finally {
+            publishedUri?.let { uri ->
+                if (!DuetStorage.deleteAudioFile(ctx, uri)) {
+                    // Keep the location so removal can be retried if the provider refuses cleanup.
+                    runCatching { d.upsert(row.copy(fileUri = uri, status = DOWNLOAD_STATUS_FAILED,
+                        error = "Не удалось удалить файл. Повторите удаление.")) }
+                }
+                DuetStorage.deleteLocalAuxFile(savedCover)
+                DuetStorage.deleteLocalAuxFile(savedLyrics)
+            }
             tempFile?.let { runCatching { it.delete() } }
         }
     }
@@ -530,6 +546,7 @@ internal object DownloadManager {
         var currentUrl = url
         for (hop in 0..4) {
             if (isCancelled()) throw CancellationException("Загрузка отменена")
+            if (!currentUrl.startsWith("https://", true)) throw IOException("Требуется HTTPS")
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection)
             var nextUrl: String? = null
             try {
@@ -537,12 +554,13 @@ internal object DownloadManager {
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 25_000
                 conn.requestMethod = "GET"
+                conn.setRequestProperty("Accept-Encoding", "identity")
                 conn.setRequestProperty("User-Agent", VkHlsDownloader.USER_AGENT)
                 val code = conn.responseCode
                 if (code in setOf(301, 302, 303, 307, 308)) {
                     val loc = conn.getHeaderField("Location") ?: throw IOException("Пустой редирект ($code)")
                     nextUrl = URI(currentUrl).resolve(loc).toASCIIString()
-                } else if (code in 200..299) {
+                } else if (code == 200 && conn.getHeaderField("Content-Range") == null) {
                     val contentType = conn.contentType.orEmpty().lowercase()
                     val ext = when {
                         "flac" in contentType || currentUrl.contains(".flac", ignoreCase = true) -> "flac"
@@ -565,10 +583,7 @@ internal object DownloadManager {
                             }
                         }
                     }
-                    if (total > 0L && received < (total * 0.98).toLong()) {
-                        throw IOException("Файл скачался не полностью")
-                    }
-                    if (received <= 0L) throw IOException("Сервер вернул пустой файл")
+                    app.duet.mobile.core.requireCompleteBody(total, received)
                     return ext
                 } else {
                     throw IOException("Сервер ответил $code")
@@ -586,16 +601,17 @@ internal object DownloadManager {
         val d = dao ?: return
         val rows = runCatching { d.getAll() }.getOrDefault(emptyList())
         for (row in rows) {
-            if (row.status == DOWNLOAD_STATUS_DONE && !DuetStorage.verifyAudioExists(ctx, row.fileUri)) {
-                runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Файл удалён с устройства") }
+            if (row.status == DOWNLOAD_STATUS_DONE && DuetStorage.audioExists(ctx, row.fileUri) == false) {
+                runCatching { d.markMissing(row.trackKey, row.fileUri) }
             }
         }
     }
 
-    private fun ensureForegroundService() {
-        val ctx = appContext ?: return
-        runCatching {
+    private fun ensureForegroundService(): Boolean {
+        val ctx = appContext ?: return false
+        return runCatching {
             ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java))
-        }
+            true
+        }.getOrDefault(false)
     }
 }

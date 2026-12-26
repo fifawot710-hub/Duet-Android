@@ -53,6 +53,7 @@ import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.asMediaItem
 import app.duet.mobile.playback.startPlaylist
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.duet.mobile.queue.isDirectlyPlayable
@@ -149,10 +150,10 @@ fun Duet(
     var favoritesSection by rememberSaveable { mutableIntStateOf(0) } // 0 = Треки, 1 = Плейлисты
     var playlistFilter by rememberSaveable { mutableStateOf<Source?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
-    var detail by remember { mutableStateOf<CollectionDetail?>(null) }
-    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
+    var detail by rememberSaveable(stateSaver = detailSaver) { mutableStateOf<CollectionDetail?>(null) }
+    var playlistPickerTrack by rememberSaveable(stateSaver = pickerSaver) { mutableStateOf<Track?>(null) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
-    var pendingOpenPlayer by remember { mutableStateOf(false) }
+    var pendingOpenPlayer by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<Source?>(null) }
     val list = rememberLazyListState()
@@ -167,7 +168,13 @@ fun Duet(
         AppSettingsStore.markNotificationPermissionAsked()
     }
 
-    val coverLookup = remember(library?.tracks) { buildCoverLookup(library?.tracks.orEmpty()) }
+    val tracksForCovers = library?.tracks.orEmpty()
+    val coverLookup by produceState<Map<String, String>>(emptyMap(), tracksForCovers) {
+        value = withContext(Dispatchers.Default) { buildCoverLookup(tracksForCovers) }
+    }
+    LaunchedEffect(Unit) {
+        AppSettingsStore.storageErrors.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
     val playerState = rememberPlayerUiState(player, sessionExtras, coverLookup)
 
     // Android 13+: ask for POST_NOTIFICATIONS once when playback queue appears so media controls show in shade.
@@ -204,12 +211,16 @@ fun Duet(
         settingsSection = SettingsSection.OFFLINE
     }
 
-    LaunchedEffect(playerState.hasQueue) {
-        if (!playerState.hasQueue) playerExpanded = false
+    LaunchedEffect(playerState.hasQueue, player) {
+        if (!playerState.hasQueue && player?.isConnected == true) {
+            if (playerExpanded) pendingOpenPlayer = true
+            playerExpanded = false
+        }
     }
     LaunchedEffect(openPlayerSignal) {
-        if (openPlayerSignal > 0 && appSettings.notificationTapAction == NotificationTapAction.FULL_PLAYER) {
-            pendingOpenPlayer = true
+        if (openPlayerSignal > 0) {
+            AppSettingsStore.loaded.first { it }
+            pendingOpenPlayer = AppSettingsStore.state.value.notificationTapAction == NotificationTapAction.FULL_PLAYER
         }
     }
     LaunchedEffect(pendingOpenPlayer, playerState.hasQueue) {
@@ -230,6 +241,23 @@ fun Duet(
         player.sendCustomCommand(PlaybackCommands.STOP_WAVE, Bundle.EMPTY)
         player.sendCustomCommand(PlaybackCommands.RESET_SHUFFLE, Bundle.EMPTY)
         player.startPlaylist(items, start.coerceIn(0, items.lastIndex))
+    }
+
+    var searchSelection by remember(activeTab, connected, offlineActive, detail) { mutableStateOf<Track?>(null) }
+    LaunchedEffect(searchSelection, activeTab, connected, offlineActive, detail) {
+        val selected = searchSelection ?: return@LaunchedEffect
+        val tracks = library?.tracks.orEmpty()
+        val queue = withContext(Dispatchers.Default) {
+            val order = app.duet.mobile.core.favoriteOrder(tracks, null, appSettings.librarySort,
+                offlineReadyKeys, appSettings.hideDuplicates, appSettings.duplicatePriority)
+            app.duet.mobile.queue.favoritePlayback(order.tracks, selected, connected, offlineReadyKeys,
+                offlineActive, allowOutside = true)?.let { plan ->
+                plan.items.map { it.asMediaItem() } to plan.start
+            }
+        }
+        if (queue != null) startQueue(queue.first, queue.second)
+        else toast("Этот трек сейчас недоступен")
+        searchSelection = null
     }
 
     fun playSamples() {
@@ -289,17 +317,20 @@ fun Duet(
             toast("Отключите оффлайн-режим, чтобы скачивать новые треки")
             return
         }
-        val added = DownloadManager.enqueue(tracks)
-        when {
-            added == 0 -> toast("Эти треки уже скачаны или в очереди")
-            added == 1 -> toast("Добавлено в загрузку (Music/Duet)")
-            else -> toast("В очередь загрузки: ${trackCountLabel(added)}")
+        DownloadManager.enqueue(tracks) { added ->
+            toast(when (added) {
+                null -> "Не удалось сохранить очередь загрузок"
+                0 -> "Эти треки уже скачаны или в очереди"
+                1 -> "Добавлено в загрузку (Music/Duet)"
+                else -> "В очередь загрузки: ${trackCountLabel(added)}"
+            })
         }
     }
 
     fun removeDownload(track: Track) {
-        DownloadManager.remove(track.key)
-        toast("Удалено из загрузок: ${track.title}")
+        DownloadManager.remove(track.key) { ok ->
+            toast(if (ok) "Удалено из загрузок: ${track.title}" else "Не удалось удалить файл. Повторите удаление.")
+        }
     }
 
     fun openArtistFromTrack(track: Track) {
@@ -365,8 +396,12 @@ fun Duet(
 
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        model.createDuetPlaylist(name, tracks) {
-            toast("Плейлист «$name» сохранён (${trackCountLabel(tracks.size)})")
+        model.createDuetPlaylist(name, tracks) { count ->
+            toast(when {
+                count == null -> "Плейлист не сохранён. Очередь не изменена."
+                count < tracks.size -> "Плейлист «$name»: ${trackCountLabel(count)} без повторов"
+                else -> "Плейлист «$name» сохранён (${trackCountLabel(count)})"
+            })
         }
     }
 
@@ -376,6 +411,7 @@ fun Duet(
         player.sendCustomCommand(PlaybackCommands.RESET_SHUFFLE, Bundle.EMPTY)
         player.stop()
         player.clearMediaItems()
+        pendingOpenPlayer = false
         playerExpanded = false
         toast("Очередь очищена")
     }
@@ -484,7 +520,7 @@ fun Duet(
                 val activeDetail = detail
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     if (pending != null) {
-                        SignInPage(pending) { Sources.signing.value = null }
+                        SignInPage(pending) { Sources.signing.compareAndSet(pending, null) }
                     } else {
                         BackHandler(enabled = !playerExpanded && activeDetail == null) {
                             val rootTab = appSettings.startTab.index.coerceIn(TAB_WAVE, TAB_SEARCH)
@@ -680,14 +716,7 @@ fun Duet(
                                                     }
                                                     IconButton(
                                                         onClick = {
-                                                            val next = !appSettings.offlineMode
-                                                            AppSettingsStore.setOfflineMode(next)
-                                                            toast(
-                                                                if (next) "Оффлайн-режим: только треки на телефоне"
-                                                                else if (appSettings.autoOfflineOnNoNetwork && !netStatus.isOnline)
-                                                                    "Авто-оффлайн активен, пока нет сети"
-                                                                else "Онлайн-режим: сервисы + локальные папки"
-                                                            )
+                                                            AppSettingsStore.setOfflineMode(!appSettings.offlineMode)
                                                         },
                                                         modifier = Modifier.size(44.dp)
                                                     ) {
@@ -799,16 +828,18 @@ fun Duet(
                                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
                                                         onCreatePlaylist = { name ->
                                                             model.createDuetPlaylist(name) {
-                                                                toast("Создан плейлист «$name»")
+                                                                toast(if (it != null) "Создан плейлист «$name»" else "Не удалось создать плейлист")
                                                             }
                                                         },
                                                         onRenamePlaylist = { id, newName ->
-                                                            model.renameDuetPlaylist(id, newName)
-                                                            toast("Плейлист переименован")
+                                                            model.renameDuetPlaylist(id, newName) { ok ->
+                                                                toast(if (ok) "Плейлист переименован" else "Не удалось переименовать плейлист")
+                                                            }
                                                         },
                                                         onDeletePlaylist = { id ->
-                                                            model.deleteDuetPlaylist(id)
-                                                            toast("Плейлист удалён")
+                                                            model.deleteDuetPlaylist(id) { ok ->
+                                                                toast(if (ok) "Плейлист удалён" else "Не удалось удалить плейлист")
+                                                            }
                                                         }
                                                     )
                                                     else -> HistoryView(
@@ -847,7 +878,7 @@ fun Duet(
                                         likeBusy = likeBusy,
                                         onQueryChange = model::updateSearchQuery,
                                         onSearch = model::runSearch,
-                                        onPlayTracks = { tracks, idx -> startTracks(tracks, idx, shuffled = false) },
+                                        onPlayTrack = { searchSelection = it },
                                         onPlayNext = ::enqueueNext,
                                         onAddToEnd = ::enqueueEnd,
                                         onStartTrackWave = ::startTrackWave,
@@ -979,13 +1010,17 @@ fun Duet(
                         onSelectPlaylist = { pl ->
                             playlistPickerTrack = null
                             model.addTrackToDuetPlaylist(pl.id, pickTrack) { added ->
-                                toast(if (added) "Добавлено в «${pl.title}»" else "Трек уже есть в «${pl.title}»")
+                                toast(when (added) {
+                                    true -> "Добавлено в «${pl.title}»"
+                                    false -> "Трек уже есть в «${pl.title}»"
+                                    null -> "Не удалось сохранить трек"
+                                })
                             }
                         },
                         onCreateAndAdd = { newName ->
                             playlistPickerTrack = null
                             model.createDuetPlaylist(newName, listOf(pickTrack)) {
-                                toast("Создан плейлист «$newName» и добавлен трек")
+                                toast(if (it == 1) "Создан плейлист «$newName» и добавлен трек" else "Не удалось сохранить плейлист")
                             }
                         }
                     )

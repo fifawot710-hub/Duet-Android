@@ -2,6 +2,9 @@ package app.duet.mobile.updates
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
@@ -21,6 +24,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,7 +40,8 @@ internal data class ReleaseInfo(
     val htmlUrl: String,
     val apkName: String?,
     val apkDownloadUrl: String?,
-    val apkSizeBytes: Long
+    val apkSizeBytes: Long,
+    val digest: String? = null
 )
 
 internal sealed class UpdateUiState {
@@ -77,7 +84,14 @@ internal fun compareVersions(a: String, b: String): Int {
         val vb = pb.getOrElse(i) { 0 }
         if (va != vb) return va.compareTo(vb)
     }
-    return 0
+    // Build metadata and our local flavor do not affect ordering. Prereleases do.
+    fun suffix(raw: String) = raw.trim().removePrefix("v").removePrefix("V")
+        .substringBefore('+').removeSuffix("-local").dropWhile { it.isDigit() || it == '.' }
+        .trimStart('-').lowercase()
+    val sa = suffix(a)
+    val sb = suffix(b)
+    if (sa.isEmpty() || sb.isEmpty()) return sa.isEmpty().compareTo(sb.isEmpty())
+    return sa.compareTo(sb)
 }
 
 private fun parseVersionParts(raw: String): List<Int> {
@@ -99,13 +113,14 @@ internal fun isTrustedGitHubApkUrl(rawUrl: String): Boolean {
         uri.port in listOf(-1, 443) &&
         uri.rawUserInfo == null &&
         uri.rawFragment == null &&
-        (host in TRUSTED_APK_HOSTS || host.endsWith(".githubusercontent.com"))
+        host in TRUSTED_APK_HOSTS
 }
 
 internal data class ReleaseAssetCandidate(
     val name: String,
     val downloadUrl: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val digest: String? = null
 )
 
 /** Parse GitHub `/releases/latest` payload; returns [ReleaseInfo] only if newer than [currentVersion]. */
@@ -120,7 +135,8 @@ internal fun parseLatestRelease(json: String, currentVersion: String): ReleaseIn
                 ReleaseAssetCandidate(
                     name = item.optString("name", ""),
                     downloadUrl = item.optString("browser_download_url", ""),
-                    sizeBytes = item.optLong("size", 0L).coerceAtLeast(0L)
+                    sizeBytes = item.optLong("size", 0L).coerceAtLeast(0L),
+                    digest = item.optString("digest", "").takeIf { it.isNotBlank() }
                 )
             )
         }
@@ -156,14 +172,7 @@ internal fun evaluateRelease(
     val safeHtmlUrl = htmlUrl.takeIf { it.startsWith("https://github.com/") }
         ?: UpdateManager.RELEASES_WEB_URL
 
-    val candidates = assets.filter {
-        it.name.endsWith(".apk", ignoreCase = true) && isTrustedGitHubApkUrl(it.downloadUrl)
-    }
-    val preferred = candidates.firstOrNull {
-        it.name.startsWith("DuetAndroid-", ignoreCase = true) && it.name.endsWith("-release.apk", ignoreCase = true)
-    } ?: candidates.firstOrNull {
-        it.name.endsWith("-release.apk", ignoreCase = true)
-    } ?: candidates.firstOrNull()
+    val preferred = assets.singleOrNull { isOfficialAsset(tag, it.name, it.downloadUrl) }
 
     return ReleaseInfo(
         tagName = tag,
@@ -173,8 +182,58 @@ internal fun evaluateRelease(
         htmlUrl = safeHtmlUrl,
         apkName = preferred?.name?.ifEmpty { null },
         apkDownloadUrl = preferred?.downloadUrl?.ifEmpty { null },
-        apkSizeBytes = preferred?.sizeBytes ?: 0L
+        apkSizeBytes = preferred?.sizeBytes ?: 0L,
+        digest = preferred?.digest
     )
+}
+
+internal fun isOfficialAsset(tag: String, name: String, url: String): Boolean {
+    if (!Regex("v?[0-9]+([.][0-9]+)+").matches(tag)) return false
+    return name == "DuetAndroid-${tag.removePrefix("v")}-release.apk" &&
+        url == "https://github.com/fifawot710-hub/Duet-Android/releases/download/$tag/$name"
+}
+
+internal fun matchesAsset(file: File, expectedSize: Long, digest: String?): Boolean {
+    if (expectedSize !in 1..MAX_APK_BYTES || file.length() != expectedSize ||
+        digest == null || !Regex("sha256:[0-9a-fA-F]{64}").matches(digest)) return false
+    val sha = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            sha.update(buffer, 0, n)
+        }
+    }
+    val actual = sha.digest().joinToString("") { "%02x".format(it) }
+    return actual.equals(digest.substringAfter(':'), ignoreCase = true)
+}
+
+internal data class ApkIdentity(
+    val packageName: String, val code: Long, val version: String?, val signers: Set<String>
+)
+
+internal fun acceptableUpdate(installed: ApkIdentity, candidate: ApkIdentity, version: String): Boolean =
+    installed.packageName == candidate.packageName && candidate.code > installed.code &&
+        candidate.version == version && installed.signers.isNotEmpty() && installed.signers == candidate.signers
+
+@Suppress("DEPRECATION")
+private fun PackageInfo.identity(): ApkIdentity {
+    val current = if (Build.VERSION.SDK_INT >= 28) signingInfo?.apkContentsSigners else signatures
+    val code = if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
+    return ApkIdentity(packageName, code, versionName, current.orEmpty().map { it.toCharsString() }.toSet())
+}
+
+@Suppress("DEPRECATION")
+private fun verifyUpdate(context: Context, file: File, release: ReleaseInfo) {
+    if (!matchesAsset(file, release.apkSizeBytes, release.digest)) throw IOException("Размер или SHA-256 обновления не совпадает")
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val installed = pm.getPackageInfo(context.packageName, flags).identity()
+    val candidate = pm.getPackageArchiveInfo(file.absolutePath, flags)?.identity()
+    if (candidate == null || !acceptableUpdate(installed, candidate, release.versionName)) {
+        throw IOException("Не совпадает приложение, версия или подпись обновления")
+    }
 }
 
 internal object UpdateManager {
@@ -188,6 +247,7 @@ internal object UpdateManager {
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+    @Volatile private var activeConnection: HttpURLConnection? = null
 
     fun checkIfDue() {
         val settings = AppSettingsStore.state.value
@@ -259,11 +319,15 @@ internal object UpdateManager {
 
     fun downloadAndInstall(context: Context, release: ReleaseInfo, onMessage: (String) -> Unit) {
         val url = release.apkDownloadUrl
-        if (url.isNullOrBlank() || !isTrustedGitHubApkUrl(url)) {
+        if (url.isNullOrBlank() || !isOfficialAsset(release.tagName, release.apkName.orEmpty(), url)) {
             openReleasePage(context, release.htmlUrl, onMessage)
             return
         }
-        if (downloadJob?.isActive == true) return
+        if (downloadJob?.isCompleted == false) return
+        if (release.digest.isNullOrBlank() || release.apkSizeBytes !in 100_000L..MAX_APK_BYTES) {
+            _state.value = UpdateUiState.Error("Нет данных для проверки файла обновления")
+            return
+        }
         val appContext = context.applicationContext
         downloadJob = scope.launch {
             _state.value = UpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
@@ -274,22 +338,39 @@ internal object UpdateManager {
                     }
                 }
                 _state.value = UpdateUiState.ReadyToInstall(release, apkFile)
-                launchInstaller(context, apkFile, onMessage)
+                openVerifiedInstaller(context, apkFile, onMessage)
             } catch (e: CancellationException) {
                 _state.value = UpdateUiState.Available(release)
                 throw e
             } catch (e: Exception) {
-                _state.value = UpdateUiState.Error(e.message ?: "Не удалось скачать обновление")
+                _state.value = if (isActive) UpdateUiState.Error("Не удалось скачать или проверить обновление")
+                    else UpdateUiState.Available(release)
             }
         }
     }
 
     fun cancelDownload() {
+        if (_state.value !is UpdateUiState.Downloading) return
         downloadJob?.cancel()
-        downloadJob = null
+        activeConnection?.let { connection -> scope.launch(Dispatchers.IO) { connection.disconnect() } }
     }
 
     fun launchInstaller(context: Context, apkFile: File, onMessage: (String) -> Unit) {
+        val ready = _state.value as? UpdateUiState.ReadyToInstall ?: return
+        if (ready.apkFile != apkFile || downloadJob?.isCompleted == false) return
+        downloadJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { verifyUpdate(context, apkFile, ready.release) }
+                if (_state.value === ready) openVerifiedInstaller(context, apkFile, onMessage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_state.value === ready) _state.value = UpdateUiState.Error("Не удалось проверить обновление")
+            }
+        }
+    }
+
+    private fun openVerifiedInstaller(context: Context, apkFile: File, onMessage: (String) -> Unit) {
         if (!apkFile.isFile) {
             onMessage("Файл обновления не найден — скачайте снова")
             _state.value = UpdateUiState.Idle
@@ -330,12 +411,13 @@ internal object UpdateManager {
         }
     }
 
-    private fun downloadApkFile(
+    private suspend fun downloadApkFile(
         context: Context,
         release: ReleaseInfo,
         startUrl: String,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
     ): File {
+        val worker = currentCoroutineContext()
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         // Keep only the latest downloaded APK inside cacheDir/updates.
         dir.listFiles()?.forEach { old -> old.delete() }
@@ -350,10 +432,14 @@ internal object UpdateManager {
         try {
             var redirects = 0
             while (true) {
+                worker.ensureActive()
                 if (!isTrustedGitHubApkUrl(currentUrl)) {
                     throw IOException("Недоверенный адрес загрузки обновления")
                 }
                 val conn = URI(currentUrl).toURL().openConnection() as HttpURLConnection
+                activeConnection = conn
+                connection = conn
+                worker.ensureActive()
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 15_000
                 conn.readTimeout = 30_000
@@ -368,18 +454,17 @@ internal object UpdateManager {
                     currentUrl = URI(currentUrl).resolve(loc).toString()
                     continue
                 }
-                if (code !in 200..299) {
+                if (code != 200) {
                     conn.disconnect()
                     throw IOException("Ошибка загрузки обновления (HTTP $code)")
                 }
-                connection = conn
                 break
             }
 
             val conn = requireNotNull(connection)
             val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
-            if (contentLength > MAX_APK_BYTES) {
-                throw IOException("Файл обновления превышает допустимый размер")
+            if (contentLength != release.apkSizeBytes || contentLength > MAX_APK_BYTES) {
+                throw IOException("Размер обновления не совпадает")
             }
 
             var bytesRead = 0L
@@ -388,11 +473,11 @@ internal object UpdateManager {
                 FileOutputStream(partFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
-                        if (!scope.isActive) throw CancellationException("Cancelled")
+                        worker.ensureActive()
                         val n = input.read(buffer)
                         if (n < 0) break
                         bytesRead += n
-                        if (bytesRead > MAX_APK_BYTES) {
+                        if (bytesRead > contentLength) {
                             throw IOException("Файл обновления превышает допустимый размер")
                         }
                         output.write(buffer, 0, n)
@@ -404,18 +489,20 @@ internal object UpdateManager {
                     }
                 }
             }
-            if (bytesRead < 100_000L) {
-                partFile.delete()
-                throw IOException("Загружен повреждённый файл обновления")
+            worker.ensureActive()
+            if (bytesRead != contentLength || !partFile.renameTo(finalFile)) {
+                throw IOException("Файл обновления не сохранён полностью")
             }
-            if (finalFile.exists()) finalFile.delete()
-            if (!partFile.renameTo(finalFile)) {
-                partFile.copyTo(finalFile, overwrite = true)
-                partFile.delete()
+            try {
+                verifyUpdate(context, finalFile, release)
+                worker.ensureActive()
+            } catch (e: Exception) {
+                finalFile.delete()
+                throw e
             }
-            onProgress(bytesRead, contentLength.coerceAtLeast(bytesRead))
             return finalFile
         } finally {
+            activeConnection = null
             connection?.disconnect()
             if (partFile.exists()) partFile.delete()
         }

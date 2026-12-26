@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 class DownloadService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private var observing = false
+
     override fun onCreate() {
         super.onCreate()
         DownloadManager.init(applicationContext)
@@ -46,16 +48,24 @@ class DownloadService : Service() {
         }
 
         val initial = buildNotification(DownloadManager.state.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, initial)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, initial)
+            }
+        } catch (_: RuntimeException) {
+            DownloadManager.pauseWithReason("Android не разрешил загрузку в фоне. Повторите из приложения.")
+            stopSelf()
+            return START_NOT_STICKY
         }
 
+        if (observing) return START_NOT_STICKY
+        observing = true
         serviceScope.launch {
             val nm = getSystemService(NotificationManager::class.java)
             DownloadManager.state.collect { snap ->
-                if (snap.activeCount == 0 || snap.paused) {
+                if (snap.workers == 0 && !snap.starting) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return@collect
@@ -64,6 +74,12 @@ class DownloadService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadManager.pauseWithReason("Истекло время фоновой загрузки. Продолжите в приложении.")
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -110,7 +126,7 @@ class DownloadService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val current = snap.items.firstOrNull { it.status == DOWNLOAD_STATUS_DOWNLOADING }
+        val current = snap.activeItems.firstOrNull { it.status == DOWNLOAD_STATUS_DOWNLOADING }
         val pct = current?.let { ((snap.progressByTrackKey[it.trackKey] ?: 0f) * 100f).toInt().coerceIn(0, 100) } ?: 0
         val title = when {
             snap.waitingForWifi -> "Ожидание Wi-Fi · осталось ${snap.activeCount}"

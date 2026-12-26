@@ -42,7 +42,7 @@ internal class LyricsRepository(
             return cache[track.key]
         }
         val resolved = resolve(track)
-        cache[track.key] = resolved
+        if (resolved != null) cache[track.key] = resolved else cache.remove(track.key)
         return resolved
     }
 
@@ -55,6 +55,17 @@ internal class LyricsRepository(
         readOfflineLyrics(track.key)?.let { return it }
 
         var plainFallback: TrackLyrics? = null
+        var sessionFailure: app.duet.mobile.sources.SessionExpiredError? = null
+        suspend fun yandex(id: String): TrackLyrics? = try {
+            fetchYandexLyrics(id)
+        } catch (e: app.duet.mobile.sources.SessionExpiredError) {
+            sessionFailure = e
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
         when (track.source) {
             Source.LOCAL -> {
@@ -66,7 +77,7 @@ internal class LyricsRepository(
             Source.YANDEX -> {
                 if (isOfflineMode()) return null
                 if (isYandexConnected()) {
-                    val ya = safeCall { fetchYandexLyrics(track.id) }
+                    val ya = yandex(track.id)
                     if (ya != null) {
                         if (ya.synced) return ya
                         plainFallback = ya
@@ -77,7 +88,7 @@ internal class LyricsRepository(
                     if (lrc.synced) return lrc
                     if (plainFallback == null) plainFallback = lrc
                 }
-                return plainFallback
+                return plainFallback ?: sessionFailure?.let { throw it }
             }
 
             Source.VK -> {
@@ -86,7 +97,7 @@ internal class LyricsRepository(
                 if (isYandexConnected()) {
                     val twinId = safeCall { findYandexTwinId(track) }
                     if (!twinId.isNullOrBlank()) {
-                        val ya = safeCall { fetchYandexLyrics(twinId) }
+                        val ya = yandex(twinId)
                         if (ya != null) {
                             if (ya.synced) return ya
                             plainFallback = ya
@@ -102,7 +113,7 @@ internal class LyricsRepository(
                     val vk = safeCall { fetchVkLyrics(track.id) }
                     if (vk != null) return vk
                 }
-                return plainFallback ?: lrc
+                return plainFallback ?: lrc ?: sessionFailure?.let { throw it }
             }
         }
     }

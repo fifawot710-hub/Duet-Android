@@ -17,14 +17,15 @@ class VkClientRetryTest {
             p = "fake-p",
             remixsid = "fake-sid",
             nowSeconds = { 1_000L },
-            send = { url, _, _, _ ->
+            send = { url, _, _, body ->
                 if (url.startsWith("https://login.vk.ru/")) {
                     tokenCalls++
                     activeIpToken = "tok-${++tokenSeq}"
                     200 to activeIpToken
                 } else {
                     apiCalls++
-                    if (url.contains("access_token=$activeIpToken")) 200 to "OK"
+                    assertFalse(url.contains("access_token"))
+                    if (body.orEmpty().contains("access_token=$activeIpToken")) 200 to "OK"
                     else 200 to "CODE5"
                 }
             },

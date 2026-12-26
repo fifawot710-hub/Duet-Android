@@ -61,6 +61,8 @@ import app.duet.mobile.sources.Sources
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -93,7 +95,6 @@ class PlaybackService : MediaSessionService() {
     private var fadeInActive: Boolean = false
     private var lastOffloadEnabled: Boolean? = null
     private var lastAudioQuality: AudioQuality? = null
-    private var lastAutoplaySeedKey: String? = null
     private var autoplayJob: Job? = null
 
     override fun onCreate() {
@@ -185,11 +186,21 @@ class PlaybackService : MediaSessionService() {
         )
         val db = LibraryDatabase.open(applicationContext)
         val historyDao = db.history()
+        // Drain queued writes even if the player service is destroyed immediately after a pause.
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val historyWrites = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         historyTracker = HistoryTracker(
             isEnabled = { AppSettingsStore.state.value.historyEnabled },
             onCommit = { row ->
-                serviceScope.launch(Dispatchers.IO) {
+                historyWrites.launch {
                     runCatching { historyDao.recordAndTrim(row) }
+                        .onFailure { Log.w("DuetHistory", "History insert failed") }
+                }
+            },
+            onProgress = { id, ms ->
+                historyWrites.launch {
+                    runCatching { historyDao.extendPlay(id, ms) }
+                        .onFailure { Log.w("DuetHistory", "History update failed") }
                 }
             }
         )
@@ -205,24 +216,25 @@ class PlaybackService : MediaSessionService() {
         persistenceListener = object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
-                    if (player.mediaItemCount == 0 || player.currentMediaItemIndex < player.mediaItemCount - 1) {
-                        lastAutoplaySeedKey = null
-                    }
+                    cancelAutoplay()
                     refreshQueueMeta(player)
                     persistence.onTimelineChanged()
                     schedulePrefetch(player)
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                cancelAutoplay()
                 val autoEnded = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
-                if (autoEnded) {
+                // Unlike STATE_READY metadata refreshes, even a same-id transition is a new play.
+                historyTracker.onTrackRestarted()
+                if (autoEnded || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                     sleepTimer.onTrackEndedAuto()
                 }
                 val key = mediaItem?.mediaId
                 val srcLabel = key?.let(::itemService)?.name ?: if (key != null) "SAMPLE" else "NONE"
                 DiagnosticsLog.record("PLAYER", "Transition source=$srcLabel reason=$reason")
                 val softSec = AppSettingsStore.state.value.softTransitionSec
-                fadeInActive = autoEnded && softSec > 0
+                fadeInActive = (autoEnded || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) && softSec > 0
                 fadeMultiplier = if (fadeInActive) 0.05f else 1f
                 applyAudioSettings(player, AppSettingsStore.state.value)
                 syncHistoryTrack(player, mediaItem)
@@ -235,8 +247,6 @@ class PlaybackService : MediaSessionService() {
                         waveEngine.onTrackTransition(mediaId, autoEnded)
                     }
                     maybeRefillWave(player)
-                } else {
-                    maybeTriggerAutoplay(player, resumeAfterAppend = false)
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -251,16 +261,18 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
+                    val stopAfterTrack = sleepTimer.state.afterTrack
                     sleepTimer.onTrackEndedAuto()
                     historyTracker.flushCurrent()
-                    if (!sleepTimer.state.afterTrack) {
-                        maybeTriggerAutoplay(player, resumeAfterAppend = true)
+                    if (!stopAfterTrack) {
+                        maybeTriggerAutoplay(player)
                     }
                 } else if (playbackState == Player.STATE_READY) {
                     syncHistoryTrack(player, player.currentMediaItem)
                 }
             }
             override fun onRepeatModeChanged(repeatMode: Int) {
+                if (repeatMode != Player.REPEAT_MODE_OFF) cancelAutoplay()
                 persistence.onRepeatModeChanged(repeatMode)
                 schedulePrefetch(player)
             }
@@ -270,6 +282,7 @@ class PlaybackService : MediaSessionService() {
                 reason: Int
             ) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    cancelAutoplay()
                     fadeInActive = false
                     fadeMultiplier = 1f
                     player.volume = baseTrackVolume
@@ -287,6 +300,7 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) {
+                    cancelAutoplay()
                     historyTracker.onPlayingChanged(false)
                     updateHistoryHeartbeat(player)
                     persistence.onPlayingChanged(false)
@@ -324,7 +338,7 @@ class PlaybackService : MediaSessionService() {
             ): ListenableFuture<SessionResult> {
                 when (customCommand.customAction) {
                     PlaybackCommands.ACTION_TOGGLE_SHUFFLE -> toggleShuffle(player, port)
-                    PlaybackCommands.ACTION_RESET_SHUFFLE -> persistence.resetShuffle()
+                    PlaybackCommands.ACTION_RESET_SHUFFLE -> persistence.beforeQueueReplacement()
                     PlaybackCommands.ACTION_SET_SLEEP_TIMER -> {
                         val afterTrack = args.getBoolean(PlaybackCommands.ARG_SLEEP_AFTER_TRACK, false)
                         val minutes = args.getInt(PlaybackCommands.ARG_SLEEP_MINUTES, 0)
@@ -354,6 +368,7 @@ class PlaybackService : MediaSessionService() {
                         }
                     }
                     PlaybackCommands.ACTION_STOP_WAVE -> {
+                        cancelAutoplay()
                         waveJob?.cancel()
                         waveEngine.stop()
                         publishSessionExtras()
@@ -386,20 +401,21 @@ class PlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             var before = emptySet<Source>()
-            combine(Sources.connections, Sources.initialized) { state, initialized ->
-                state to initialized
+            combine(Sources.connections, Sources.initialized, DownloadManager.indexReady) { state, initialized, indexed ->
+                state to (initialized && indexed)
             }.collect { (state, initialized) ->
                 val now = state.filter { it.connected }.map { it.service }.toSet()
                 val disconnected = before - now
                 if (disconnected.isNotEmpty()) {
+                    cancelAutoplay()
                     recovery.reset()
                     disconnected.forEach {
                         catalog.clearService(it)
                         TrackRescueRegistry.clearForService(it)
                         waveEngine.onServiceDisconnected(it)
                     }
-                    player.dropServices(disconnected)
                     disconnected.forEach { persistence.onServiceDisconnected(it) }
+                    player.dropServices(disconnected)
                     publishSessionExtras()
                 }
                 before = now
@@ -419,6 +435,7 @@ class PlaybackService : MediaSessionService() {
         }
         serviceScope.launch {
             AppSettingsStore.state.collect { settings ->
+                if (!settings.autoplaySimilar || settings.offlineMode) cancelAutoplay()
                 if (lastAudioQuality != null && lastAudioQuality != settings.audioQuality) {
                     catalog.clearService(Source.YANDEX)
                     DiagnosticsLog.record("AUDIO", "Quality=${settings.audioQuality.name}")
@@ -441,7 +458,7 @@ class PlaybackService : MediaSessionService() {
         val currentKey = player.currentMediaItem?.mediaId
         val activeService = currentKey?.let(::itemService)
         val activeYaId = currentKey?.let { fullId(it) ?: previewId(it) }
-        val activeR128 = activeYaId?.let { Sources.loudness.get(it) }
+        val activeR128 = activeYaId?.let { Sources.loudness.peek(it) }
         val gainDb = if (!settings.normalizeVolume || currentKey == null) {
             loudnessFetchJob?.cancel()
             0f
@@ -623,6 +640,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun startWave(player: Player, mode: WaveMode) {
+        cancelAutoplay()
         waveJob?.cancel()
         waveJob = serviceScope.launch {
             publishSessionExtras(
@@ -635,7 +653,7 @@ class PlaybackService : MediaSessionService() {
                 val tracks = waveEngine.start(mode)
                 val items = tracks.map { it.streamSource().asMediaItem() }
                 if (items.isNotEmpty()) {
-                    persistence.resetShuffle()
+                    persistence.beforeQueueReplacement()
                     player.setMediaItems(items, 0, 0L)
                     player.prepare()
                     player.play()
@@ -653,6 +671,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun startTrackWave(player: Player, seed: Track) {
+        cancelAutoplay()
         waveJob?.cancel()
         val label = listOf(seed.artist.trim(), seed.title.trim())
             .filter { it.isNotEmpty() }
@@ -701,7 +720,7 @@ class PlaybackService : MediaSessionService() {
                     schedulePrefetch(player)
                 } else {
                     val allItems = listOf(seedItem) + followUpItems
-                    persistence.resetShuffle()
+                    persistence.beforeQueueReplacement()
                     player.setMediaItems(allItems, 0, 0L)
                     player.prepare()
                     player.play()
@@ -773,23 +792,33 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun maybeTriggerAutoplay(player: Player, resumeAfterAppend: Boolean) {
-        val settings = AppSettingsStore.state.value
-        if (!settings.autoplaySimilar) return
-        if (waveEngine.status.active) return
-        if (player.repeatMode != Player.REPEAT_MODE_OFF) return
-        if (effectiveOfflineMode(settings.offlineMode, settings.autoOfflineOnNoNetwork, NetworkMonitor.status.value.isOnline)) {
-            return
+    private fun cancelAutoplay() {
+        val pending = autoplayJob ?: return
+        autoplayJob = null
+        if (pending.isActive) {
+            pending.cancel()
+            waveEngine.stop()
         }
-        val count = player.mediaItemCount
-        if (count <= 0) return
-        val curIdx = player.currentMediaItemIndex
-        if (curIdx != count - 1) return
-        val lastItem = player.getMediaItemAt(curIdx)
-        val mediaId = lastItem.mediaId
-        if (mediaId.isBlank() || mediaId == lastAutoplaySeedKey) return
-        if (autoplayJob?.isActive == true) return
+    }
 
+    private fun autoplayTail(player: Player): AutoplayTail? {
+        val settings = AppSettingsStore.state.value
+        return autoplayTailIfEligible(
+            enabled = settings.autoplaySimilar,
+            offline = effectiveOfflineMode(settings.offlineMode, settings.autoOfflineOnNoNetwork, NetworkMonitor.status.value.isOnline),
+            ended = player.playbackState == Player.STATE_ENDED, wantsPlay = player.playWhenReady,
+            repeating = player.repeatMode != Player.REPEAT_MODE_OFF, sleepAfterTrack = sleepTimer.state.afterTrack,
+            count = player.mediaItemCount, index = player.currentMediaItemIndex, id = player.currentMediaItem?.mediaId
+        )
+    }
+
+    // Decide at the actual end, not at entry to the last track. A failed request must
+    // not block a later play of the same recording. No recommendations on restored pause.
+    private fun maybeTriggerAutoplay(player: Player) {
+        if (autoplayJob?.isActive == true || waveEngine.status.active || waveEngine.status.loading) return
+        val tail = autoplayTail(player) ?: return
+        val lastItem = player.currentMediaItem ?: return
+        val mediaId = tail.id
         val (service, nativeId) = fullId(mediaId)?.let { Source.YANDEX to it }
             ?: vkId(mediaId)?.let { Source.VK to it }
             ?: app.duet.mobile.queue.localId(mediaId)?.let { Source.LOCAL to it }
@@ -799,35 +828,44 @@ class PlaybackService : MediaSessionService() {
         val dur = lastItem.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
         val seedTrack = runCatching { Track(service, nativeId, title, artist, dur) }.getOrNull() ?: return
 
-        lastAutoplaySeedKey = mediaId
         autoplayJob = serviceScope.launch {
             try {
                 val resolvedSeed = if (seedTrack.source == Source.LOCAL) {
                     Sources.findTwinInService(seedTrack, Source.YANDEX)
                         ?: Sources.findTwinInService(seedTrack, Source.VK)
                 } else seedTrack
-                if (resolvedSeed == null || !Sources.source(resolvedSeed.source).isConnected()) return@launch
+                if (!isActive || autoplayTail(player) != tail) return@launch
+                if (resolvedSeed == null || !Sources.source(resolvedSeed.source).isConnected()) {
+                    publishSessionExtras(overrideWaveError = "Для автоплея нужен доступный музыкальный сервис")
+                    return@launch
+                }
                 val followUp = waveEngine.startTrackWave(resolvedSeed)
-                if (followUp.isEmpty()) {
+                if (!isActive) return@launch
+                if (followUp.isEmpty() || autoplayTail(player) != tail) {
                     waveEngine.stop()
                     return@launch
                 }
                 val items = followUp.map { it.streamSource().asMediaItem() }
-                val insertAt = player.mediaItemCount
+                autoplayJob = null // Our own append and seek also trigger the listeners.
                 player.addMediaItems(items)
-                waveEngine.onTrackTransition(mediaId, autoEnded = false)
-                if (resumeAfterAppend && player.playbackState == Player.STATE_ENDED && insertAt < player.mediaItemCount) {
-                    player.seekTo(insertAt, 0L)
-                    player.prepare()
-                    player.play()
-                }
+                // Appending can itself change STATE_ENDED; use the validated old length.
+                // Do not await network feedback between append and seek.
+                player.seekTo(tail.count, 0L)
+                player.prepare()
+                player.play()
                 schedulePrefetch(player)
                 publishSessionExtras()
                 DiagnosticsLog.record("AUTOPLAY", "Added ${items.size} similar tracks")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                waveEngine.stop()
+            } catch (e: Exception) {
+                if (isActive) {
+                    waveEngine.stop()
+                    DiagnosticsLog.record("AUTOPLAY", "Failed: ${e.javaClass.simpleName}")
+                    publishSessionExtras(overrideWaveError = "Не удалось подобрать похожие треки")
+                }
+            } finally {
+                if (autoplayJob === coroutineContext[Job]) autoplayJob = null
             }
         }
     }
@@ -857,6 +895,7 @@ class PlaybackService : MediaSessionService() {
         waveEngine.onTuningChanged()
         if (!waveEngine.status.active) return
         if (waveEngine.status.mode == WaveMode.VK) return
+        cancelAutoplay()
         waveJob?.cancel()
         waveJob = serviceScope.launch {
             publishSessionExtras(overrideWaveLoading = true)
@@ -965,6 +1004,19 @@ private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
     override fun isPlaying(): Boolean = player.isPlaying
     override fun repeatMode(): Int = player.repeatMode
 
+    override fun reconcile(items: List<PersistedQueueItem>, current: Int) {
+        if (items.isEmpty()) { player.stop(); player.clearMediaItems(); return }
+        val media = items.map { it.toQueueSource().asMediaItem() }
+        val old = player.currentMediaItemIndex
+        if (player.currentMediaItem?.mediaId != items[current].key) {
+            restorePaused(items, current, 0, player.repeatMode)
+            return
+        }
+        // Replace the two ranges around the current item, without restarting it.
+        player.replaceMediaItems(old + 1, player.mediaItemCount, media.subList(current + 1, media.size))
+        player.replaceMediaItems(0, old, media.subList(0, current))
+    }
+
     override fun restorePaused(
         items: List<PersistedQueueItem>,
         startIndex: Int,
@@ -976,4 +1028,15 @@ private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
         player.repeatMode = repeatMode
         player.setMediaItems(mediaItems, startIndex, positionMs)
     }
+}
+
+internal data class AutoplayTail(val count: Int, val id: String)
+
+internal fun autoplayTailIfEligible(
+    enabled: Boolean, offline: Boolean, ended: Boolean, wantsPlay: Boolean, repeating: Boolean,
+    sleepAfterTrack: Boolean, count: Int, index: Int, id: String?
+): AutoplayTail? {
+    if (!enabled || offline || !ended || !wantsPlay || repeating || sleepAfterTrack) return null
+    if (count <= 0 || index != count - 1 || id.isNullOrBlank()) return null
+    return AutoplayTail(count, id)
 }

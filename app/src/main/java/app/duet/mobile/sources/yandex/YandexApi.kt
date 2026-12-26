@@ -378,7 +378,10 @@ internal class YandexApi(@Volatile private var token: String) {
             // Never attach OAuth headers to external lyrics CDN download URLs.
             val (status, body) = http(downloadUrl, headers = mapOf("Accept" to "text/plain; charset=utf-8"))
             if (status in 200..299) body.trim().takeIf { it.isNotEmpty() } else null
-        }.getOrNull()
+        }.getOrElse {
+            if (it is SessionExpiredError || it is java.util.concurrent.CancellationException) throw it
+            null
+        }
     }
 
     /**
@@ -408,7 +411,7 @@ internal class YandexApi(@Volatile private var token: String) {
         val path = descriptor.text("path")
         val ts = descriptor.text("ts")
         val s = descriptor.text("s")
-        if (host.isEmpty() || path.isEmpty() || ts.isEmpty() || s.isEmpty()) {
+        if (!validMediaDescriptor(host, path, ts) || s.isEmpty()) {
             throw IOException("Яндекс вернул неполный ответ на запрос ссылки")
         }
 
@@ -577,4 +580,15 @@ internal fun buildYandexWaveTuning(
     }
     groups.sortBy { YANDEX_TUNING_ORDER.indexOf(it.key).let { idx -> if (idx < 0) 99 else idx } }
     return WaveTuning(values = values, groups = groups)
+}
+
+/** Untrusted descriptor fields must not change the HTTPS authority or escape the path. */
+internal fun validMediaDescriptor(host: String, path: String, timestamp: String): Boolean {
+    if (host.length !in 1..253 || path.length !in 2..8192 || !path.startsWith('/') ||
+        path.startsWith("//") || timestamp.length !in 1..32 || !timestamp.all { it in '0'..'9' }) return false
+    val normalized = host.lowercase()
+    if (listOf(".yandex.net", ".yandex.ru", ".yandex.com").none { normalized.endsWith(it) }) return false
+    val uri = runCatching { URI("https://$host$path") }.getOrNull() ?: return false
+    return uri.host.equals(host, ignoreCase = true) && uri.rawUserInfo == null && uri.port == -1 &&
+        uri.rawFragment == null && uri.rawQuery == null && uri.path.split('/').none { it == ".." || it == "." }
 }

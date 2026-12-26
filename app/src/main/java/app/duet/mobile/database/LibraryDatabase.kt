@@ -302,7 +302,7 @@ internal abstract class QueueDao : QueueStore {
             vkOwner = header.vkOwner?.takeIf { it.isNotBlank() },
             updatedAtMs = header.updatedAtMs,
             repeatMode = header.repeatMode,
-            shuffleEnabled = header.shuffleEnabled,
+            shuffleEnabled = header.shuffleEnabled && original.isNotEmpty(),
             originalItems = original
         )
     }
@@ -357,6 +357,12 @@ internal abstract class QueueDao : QueueStore {
         check(updateStatePosition(currentIndex.coerceAtLeast(0), positionMs.coerceAtLeast(0L), updatedAtMs) == 1)
     }
 
+    @Transaction
+    override fun updatePlayback(snapshot: QueueSnapshot) {
+        updateModes(snapshot.repeatMode, snapshot.shuffleEnabled, snapshot.updatedAtMs)
+        updatePosition(snapshot.currentIndex, snapshot.positionMs, snapshot.updatedAtMs)
+    }
+
     override fun updateModes(repeatMode: Int, shuffleEnabled: Boolean, updatedAtMs: Long) {
         check(updateStateModes(repeatMode, shuffleEnabled, updatedAtMs) == 1)
     }
@@ -379,6 +385,9 @@ internal abstract class HistoryDao {
 
     @Query("SELECT COUNT(*) FROM play_history")
     abstract fun observeCount(): Flow<Int>
+
+    @Query("UPDATE play_history SET listenedMs = :ms WHERE id = :id AND listenedMs < :ms")
+    abstract fun extendPlay(id: Long, ms: Long)
 
     @Query("DELETE FROM play_history")
     abstract fun clearAll()
@@ -431,7 +440,20 @@ internal abstract class DownloadDao {
     @Query("DELETE FROM downloaded_tracks WHERE trackKey = :trackKey")
     abstract fun deleteByTrackKey(trackKey: String)
 
-    @Query("DELETE FROM downloaded_tracks WHERE status != 'DONE'")
+    @Query("SELECT * FROM downloaded_tracks WHERE status = 'QUEUED' ORDER BY addedAtMs, rowid LIMIT :limit")
+    abstract fun nextQueued(limit: Int): List<DownloadedTrackRow>
+
+    @Query("UPDATE downloaded_tracks SET status = 'QUEUED', error = NULL WHERE trackKey = :key AND status = 'DOWNLOADING'")
+    abstract fun requeueInterrupted(key: String)
+
+    @Query("UPDATE downloaded_tracks SET status = 'QUEUED', error = NULL, fileUri = '' WHERE trackKey = :key AND status = 'FAILED'")
+    abstract fun retryMissing(key: String)
+
+    @Query("UPDATE downloaded_tracks SET status = 'FAILED', error = 'Файл удалён с устройства' " +
+        "WHERE trackKey = :key AND fileUri = :uri AND status = 'DONE'")
+    abstract fun markMissing(key: String, uri: String)
+
+    @Query("DELETE FROM downloaded_tracks WHERE status != 'DONE' AND fileUri = ''")
     abstract fun deletePendingAndFailed()
 
     @Query("DELETE FROM downloaded_tracks")
@@ -446,8 +468,9 @@ internal abstract class LocalAudioDao {
     @Query("SELECT * FROM local_folders ORDER BY addedAtMs DESC")
     abstract fun getFolders(): List<LocalFolderRow>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    abstract fun upsertFolder(folder: LocalFolderRow)
+    // REPLACE deletes the parent and cascades to its previous index.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract fun insertFolder(folder: LocalFolderRow): Long
 
     @Query("UPDATE local_folders SET mode = :mode WHERE treeUri = :treeUri")
     abstract fun updateFolderMode(treeUri: String, mode: String)
@@ -501,17 +524,17 @@ internal abstract class DuetPlaylistDao {
     @Query("SELECT COALESCE(MAX(position), -1) FROM duet_playlist_tracks WHERE playlistId = :playlistId")
     protected abstract fun maxPosition(playlistId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert
     abstract fun upsertPlaylist(playlist: DuetPlaylistRow)
 
     @Query("UPDATE duet_playlists SET title = :title, updatedAtMs = :updatedAtMs WHERE id = :id")
-    abstract fun renamePlaylist(id: String, title: String, updatedAtMs: Long)
+    abstract fun renamePlaylist(id: String, title: String, updatedAtMs: Long): Int
 
     @Query("UPDATE duet_playlists SET updatedAtMs = :updatedAtMs WHERE id = :id")
     abstract fun touchPlaylist(id: String, updatedAtMs: Long)
 
     @Query("DELETE FROM duet_playlists WHERE id = :id")
-    abstract fun deletePlaylist(id: String)
+    abstract fun deletePlaylist(id: String): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract fun insertTrackIgnore(row: DuetPlaylistTrackRow): Long
@@ -524,6 +547,14 @@ internal abstract class DuetPlaylistDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract fun insertTracksReplace(rows: List<DuetPlaylistTrackRow>)
+
+    @Transaction
+    open fun createWithTracks(playlist: DuetPlaylistRow, rows: List<DuetPlaylistTrackRow>): Int {
+        upsertPlaylist(playlist)
+        val count = addTracks(playlist.id, rows, playlist.updatedAtMs)
+        check(count == rows.distinctBy { it.trackKey }.size) { "Incomplete playlist" }
+        return count
+    }
 
     @Transaction
     open fun addTracks(playlistId: String, tracks: List<DuetPlaylistTrackRow>, nowMs: Long): Int {

@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.settings
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,9 +60,9 @@ internal fun OfflineSettingsContent(
         isOnline = net.isOnline
     )
 
-    var pendingFolderUri by remember { mutableStateOf<Uri?>(null) }
-    var confirmClearDownloads by remember { mutableStateOf(false) }
-    var showDownloadsList by remember { mutableStateOf(false) }
+    var pendingFolderUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var confirmClearDownloads by rememberSaveable { mutableStateOf(false) }
+    var showDownloadsList by rememberSaveable { mutableStateOf(false) }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -250,7 +251,7 @@ internal fun OfflineSettingsContent(
             if (downloads.activeCount > 0) {
                 val queueLine = when {
                     downloads.waitingForWifi -> "В очереди: ${downloads.activeCount} · ждёт Wi-Fi"
-                    downloads.paused -> "В очереди: ${downloads.activeCount} · на паузе"
+                    downloads.paused -> downloads.pauseReason ?: "В очереди: ${downloads.activeCount} · на паузе"
                     else -> "Скачивается сейчас: ${downloads.activeCount} в очереди"
                 }
                 Text(
@@ -292,8 +293,9 @@ internal fun OfflineSettingsContent(
                 }
                 OutlinedButton(
                     onClick = {
-                        DownloadManager.cancelPendingAndFailed()
-                        onShowToast("Очередь загрузок отменена")
+                        DownloadManager.cancelPendingAndFailed { ok ->
+                            onShowToast(if (ok) "Очередь загрузок отменена" else "Не удалось отменить всю очередь")
+                        }
                     },
                     modifier = Modifier.heightIn(min = 44.dp)
                 ) {
@@ -391,7 +393,11 @@ internal fun OfflineSettingsContent(
                         }
                     }
                     IconButton(
-                        onClick = { DownloadManager.remove(row.trackKey) },
+                        onClick = {
+                            DownloadManager.remove(row.trackKey) { ok ->
+                                if (!ok) onShowToast("Не удалось удалить файл. Повторите удаление.")
+                            }
+                        },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(Icons.Default.Close, "Удалить загрузку", tint = sub, modifier = Modifier.size(18.dp))
@@ -453,7 +459,7 @@ internal fun OfflineSettingsContent(
                     enabled = !localState.scanning,
                     onClick = {
                         LocalAudioManager.rescanAll { total ->
-                            onShowToast("Найдено локальных треков: $total")
+                            onShowToast(if (total == null) "Не все папки прочитаны. Для них оставлен прежний список." else "Найдено локальных треков: $total")
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
@@ -495,7 +501,7 @@ internal fun OfflineSettingsContent(
                             IconButton(
                                 onClick = {
                                     LocalAudioManager.rescanFolder(folder.treeUri) { n ->
-                                        onShowToast("${folder.displayName}: ${trackCountLabel(n)}")
+                                        onShowToast(if (n == null) "Не удалось прочитать папку. Оставлен прежний список." else "${folder.displayName}: ${trackCountLabel(n)}")
                                     }
                                 },
                                 enabled = !localState.scanning,
@@ -638,8 +644,9 @@ internal fun OfflineSettingsContent(
                 TextButton(
                     onClick = {
                         confirmClearDownloads = false
-                        DownloadManager.removeAll()
-                        onShowToast("Все загрузки удалены")
+                        DownloadManager.removeAll { ok ->
+                            onShowToast(if (ok) "Все загрузки удалены" else "Часть загрузок не удалена. Повторите удаление.")
+                        }
                     }
                 ) {
                     Text("Удалить", color = Color(0xFFFF7A90))

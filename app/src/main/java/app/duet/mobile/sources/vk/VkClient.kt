@@ -12,8 +12,8 @@ import org.json.JSONObject
 /**
  * The part of the VK audio client the sources use. A web session — the `p`
  * and `remixsid` cookies — is swapped for a short-lived token at
- * `login.vk.ru/?act=web_token`, and every method call carries that token as a
- * query parameter.
+ * `login.vk.ru/?act=web_token`, and subsequent requests keep credentials in
+ * the POST body, not the URL.
  *
  * Web tokens are IP-bound by VK: switching VPN or Wi-Fi/mobile data causes
  * `api.vk.ru` to return error code 5 even though the cookies are still valid.
@@ -65,11 +65,12 @@ internal class VkClient(
     }
 
     private fun callApi(method: String, params: String, accessToken: String): ApiOutcome {
-        val query = encodeForm("v" to version, "access_token" to accessToken, "lang" to "ru", "client_id" to id)
+        val query = encodeForm("v" to version, "lang" to "ru", "client_id" to id)
+        val form = encodeForm("access_token" to accessToken)
         val (status, text) = send(
             "https://api.vk.ru/method/$method?$query", "POST",
             mapOf("content-type" to "application/x-www-form-urlencoded", "user-agent" to userAgent),
-            params
+            if (params.isEmpty()) form else "$params&$form"
         )
         if (status == 401 || status == 403) return ApiOutcome.AuthRejected("VK HTTP $status")
         if (status !in 200..299) throw IOException("VK HTTP $status")
@@ -134,9 +135,11 @@ internal class VkClient(
                     lastRefreshError = "VK не выдал токен: ${reply.info.ifEmpty { "ошибка сессии" }}"
                 }
             }
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
         } catch (e: Exception) {
             lastRefreshExpired = false
-            lastRefreshError = e.message ?: "VK: ошибка обновления токена"
+            lastRefreshError = "VK: ошибка обновления сессии"
         }
     }
 

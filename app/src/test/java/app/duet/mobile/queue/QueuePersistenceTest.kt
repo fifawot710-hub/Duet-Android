@@ -76,6 +76,10 @@ class QueuePersistenceTest {
         override fun currentPositionMs(): Long = positionMs
         override fun isPlaying(): Boolean = playing
 
+        override fun reconcile(items: List<PersistedQueueItem>, current: Int) {
+            content = if (items.isEmpty()) QueueContent.Empty else QueueContent.Persistable(items)
+            index = current
+        }
         override fun restorePaused(items: List<PersistedQueueItem>, startIndex: Int, positionMs: Long, repeatMode: Int) {
             restoreCalls++
             content = QueueContent.Persistable(items)
@@ -91,6 +95,120 @@ class QueuePersistenceTest {
             streamLoads++
             playing = true
         }
+    }
+
+    @Test fun delayedRetryCannotOverwriteNewServiceQueue() = runBlocking {
+        val store = FakeQueueStore()
+        var fail = true
+        val unstable = object : QueueStore by store {
+            override fun replace(snapshot: QueueSnapshot) {
+                if (fail) { fail = false; error("simulated write failure") }
+                store.replace(snapshot)
+            }
+        }
+        fun player(name: String) = FakePlayerPort().apply {
+            content = QueueContent.Persistable(listOf(PersistedQueueItem("local/$name", name, "A", 60000L)))
+        }
+        val old = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val fresh = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val first = QueueStateController(unstable, player("old"), old, Dispatchers.Unconfined)
+        first.onTimelineChanged()
+        assertFalse(fail)
+        old.cancel()
+        QueueStateController(unstable, player("new"), fresh, Dispatchers.Unconfined).onTimelineChanged()
+        drain(550)
+        assertEquals("new", store.snapshot!!.items.single().title)
+        first.flushOnStop()
+        assertEquals("new", store.snapshot!!.items.single().title)
+        fresh.cancel()
+    }
+
+    @Test fun partialPlaybackPreservesHiddenItemsAndRestoresOnlySameOwner() {
+        for (scenario in listOf("same", "other", "logout", "manual")) {
+            val store = FakeQueueStore()
+            val local = PersistedQueueItem("local/test", "Local", "A", 60000L)
+            val vk = PersistedQueueItem("vk/-1_1", "V", "B", 90000L)
+            val all = listOf(vk, local, vk, local, vk)
+            store.snapshot = QueueSnapshot(all, 1, 2000, null, vkA.key, shuffleEnabled = true, originalItems = all)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val player = FakePlayerPort()
+            val ctl = QueueStateController(store, player, scope, Dispatchers.Unconfined)
+            ctl.onSessionsUpdated(emptyMap(), true)
+            player.manualPlay()
+            ctl.onPlayingChanged(true)
+            player.index = 1
+            player.positionMs = 23000
+            ctl.onPositionSeek()
+            ctl.flushOnStop()
+            assertEquals(all, store.snapshot!!.items)
+            assertEquals(3, store.snapshot!!.currentIndex)
+            assertEquals(23000L, store.snapshot!!.positionMs)
+            when (scenario) {
+                "other" -> ctl.onSessionsUpdated(mapOf(Source.VK to vkB), true)
+                "logout" -> ctl.onServiceDisconnected(Source.VK)
+                "manual" -> {
+                    ctl.beforeQueueReplacement()
+                    player.content = QueueContent.Persistable(listOf(local))
+                    player.index = 0
+                    ctl.onTimelineChanged()
+                }
+            }
+            ctl.onSessionsUpdated(bothA, true)
+            ctl.flushOnStop()
+            val expected = when (scenario) {
+                "same" -> all
+                "manual" -> listOf(local)
+                else -> listOf(local, local)
+            }
+            assertEquals(scenario, expected, store.snapshot!!.items)
+            assertEquals(scenario, expected, (player.content as QueueContent.Persistable).items)
+            assertEquals(expected.indexOfLast { it == local }, player.index)
+            assertTrue(player.playing)
+            assertEquals(23000L, player.positionMs)
+            if (scenario != "manual") assertEquals(expected, ctl.originalItemsForUnshuffle)
+            scope.cancel()
+        }
+    }
+
+    @Test fun shuffleOfPartialQueuePreservesHiddenSlotsAndUnshuffleOrder() {
+        val store = FakeQueueStore()
+        val a = PersistedQueueItem("local/test-a", "A", "A", 60000)
+        val b = PersistedQueueItem("local/test-b", "B", "A", 60000)
+        val vk = PersistedQueueItem("vk/-1_1", "V", "B", 90000)
+        val all = listOf(a, vk, b)
+        store.snapshot = QueueSnapshot(all, 2, 2000, null, vkA.key)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val player = FakePlayerPort()
+        val ctl = QueueStateController(store, player, scope, Dispatchers.Unconfined)
+        ctl.onSessionsUpdated(emptyMap(), true)
+        ctl.beginShuffleMutation(true, listOf(a, b))
+        player.content = QueueContent.Persistable(listOf(b, a))
+        player.index = 0
+        ctl.endShuffleMutationAndPersist()
+        assertEquals(listOf(b, vk, a), store.snapshot!!.items)
+        assertEquals(all, store.snapshot!!.originalItems)
+        ctl.onSessionsUpdated(bothA, true)
+        assertEquals(all, ctl.originalItemsForUnshuffle)
+        assertEquals(listOf(b, vk, a), (player.content as QueueContent.Persistable).items)
+        scope.cancel()
+    }
+
+    @Test fun explicitNewQueueCanMatchVisibleSubsetWithoutRevivingHiddenItems() {
+        val store = FakeQueueStore()
+        val local = PersistedQueueItem("local/test", "A", "A", 60000)
+        val vk = PersistedQueueItem("vk/-1_1", "V", "B", 90000)
+        store.snapshot = QueueSnapshot(listOf(local, vk), 0, 0, null, vkA.key)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val player = FakePlayerPort()
+        val ctl = QueueStateController(store, player, scope, Dispatchers.Unconfined)
+        ctl.onSessionsUpdated(emptyMap(), true)
+        ctl.beforeQueueReplacement() // explicit startPlaylist command
+        player.content = QueueContent.Persistable(listOf(local))
+        ctl.onTimelineChanged()
+        ctl.onSessionsUpdated(bothA, true)
+        assertEquals(listOf(local), store.snapshot!!.items)
+        assertEquals(listOf(local), (player.content as QueueContent.Persistable).items)
+        scope.cancel()
     }
 
     private fun mixed3000(): List<PersistedQueueItem> {
@@ -253,6 +371,29 @@ class QueuePersistenceTest {
         assertEquals(customOrder, (player.content as QueueContent.Persistable).items)
         assertEquals(1, player.index)
         assertEquals(61_000L, player.positionMs)
+        scope.cancel()
+    }
+
+    @Test fun coldStartWaitsForDownloadsBeforeRestoringAnOwnerlessQueue() = runBlocking {
+        val store = FakeQueueStore()
+        val items = mixed3000().take(6) + PersistedQueueItem("local/test", "Local", "A", 60000L)
+        store.snapshot = QueueSnapshot(items, 5, 77000L, null, null)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val player = FakePlayerPort()
+        val available = mutableSetOf<String>()
+        val ctl = QueueStateController(store, player, scope, ioDispatcher = Dispatchers.Unconfined,
+            isOfflineAvailable = available::contains)
+        ctl.onSessionsUpdated(emptyMap(), initialized = false)
+        drain()
+        assertEquals(0, player.restoreCalls)
+        assertEquals(items, store.snapshot!!.items)
+        available.addAll(items.drop(1).dropLast(1).map { it.key })
+        ctl.onSessionsUpdated(emptyMap(), initialized = true)
+        drain()
+        assertEquals(items.drop(1), (player.content as QueueContent.Persistable).items)
+        assertEquals(4, player.index)
+        assertEquals(77000L, player.positionMs)
+        assertEquals(0, store.clearCalls)
         scope.cancel()
     }
 

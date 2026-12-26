@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.player
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -106,9 +107,9 @@ internal fun FullPlayer(
         }
     }
 
-    var queueOpen by remember { mutableStateOf(false) }
-    var lyricsOpen by remember { mutableStateOf(false) }
-    var sleepDialogOpen by remember { mutableStateOf(false) }
+    var queueOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    var sleepDialogOpen by rememberSaveable { mutableStateOf(false) }
     var dismissDrag by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 

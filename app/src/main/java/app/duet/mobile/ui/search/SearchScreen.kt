@@ -79,7 +79,7 @@ internal fun SearchScreen(
     likeBusy: Set<String>,
     onQueryChange: (String) -> Unit,
     onSearch: (String) -> Unit,
-    onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayTrack: (Track) -> Unit,
     onPlayNext: (Track) -> Unit,
     onAddToEnd: (Track) -> Unit,
     onStartTrackWave: (Track) -> Unit,
@@ -260,7 +260,6 @@ internal fun SearchScreen(
     val shownTracks = if (category == SearchCategory.ALL) {
         filtered.tracks.take(PREVIEW_TRACKS_COUNT)
     } else filtered.tracks
-    val playableTracks = remember(filtered.tracks) { filtered.tracks.filter { it.available } }
 
     val visibleEmpty = (!showTracks || shownTracks.isEmpty()) &&
         (!showPlaylists || filtered.playlists.isEmpty()) &&
@@ -311,8 +310,7 @@ internal fun SearchScreen(
                                 if (isCurrent) {
                                     onTogglePlayPause()
                                 } else {
-                                    val idx = playableTracks.indexOfFirst { it.key == track.key }.coerceAtLeast(0)
-                                    onPlayTracks(playableTracks, idx)
+                                    onPlayTrack(track)
                                 }
                             } else Modifier)
                             .padding(vertical = 7.dp, horizontal = 4.dp),

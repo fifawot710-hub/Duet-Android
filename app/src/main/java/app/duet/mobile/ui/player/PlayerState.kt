@@ -261,26 +261,32 @@ internal fun rememberPlayerUiState(
         onDispose { player.removeListener(listener) }
     }
 
-    return PlayerUiState(
-        items = items,
-        index = index,
-        playing = playing,
-        buffering = buffering,
-        seekable = seekable,
-        repeatMode = repeatMode,
-        shuffleEnabled = shuffleEnabled,
-        seedPos = seedPos,
-        duration = duration,
-        sleepEndMs = sleepEndMs,
-        sleepAfterTrack = sleepAfterTrack,
-        sleepRemainingMs = sleepRemainingMs,
-        waveActive = waveActive,
-        waveMode = waveMode,
-        waveLoading = waveLoading,
-        waveError = waveError,
-        waveSeedLabel = waveSeedLabel,
-        rescuedFrom = rescuedFrom,
-        errorMessage = errorMessage,
-        coverLookup = coverLookup
-    )
+    return remember(
+        items, index, playing, buffering, seekable, repeatMode, shuffleEnabled, seedPos, duration,
+        sleepEndMs, sleepAfterTrack, sleepRemainingMs, waveActive, waveMode, waveLoading, waveError,
+        waveSeedLabel, rescuedFrom, errorMessage, coverLookup
+    ) {
+        PlayerUiState(
+            items = items,
+            index = index,
+            playing = playing,
+            buffering = buffering,
+            seekable = seekable,
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            seedPos = seedPos,
+            duration = duration,
+            sleepEndMs = sleepEndMs,
+            sleepAfterTrack = sleepAfterTrack,
+            sleepRemainingMs = sleepRemainingMs,
+            waveActive = waveActive,
+            waveMode = waveMode,
+            waveLoading = waveLoading,
+            waveError = waveError,
+            waveSeedLabel = waveSeedLabel,
+            rescuedFrom = rescuedFrom,
+            errorMessage = errorMessage,
+            coverLookup = coverLookup
+        )
+    }
 }

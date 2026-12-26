@@ -40,7 +40,7 @@ internal class LoudnessCatalog(
                         val lufs = input.readFloat()
                         val tp = input.readFloat()
                         if (id.isNotBlank() && lufs.isFinite() && tp.isFinite()) {
-                            map[id] = TrackLoudness(lufs, tp)
+                            map.putIfAbsent(id, TrackLoudness(lufs, tp))
                         }
                     }
                 }
@@ -49,6 +49,8 @@ internal class LoudnessCatalog(
             }
         }
     }
+
+    fun peek(yandexTrackId: String): TrackLoudness? = map[yandexTrackId]
 
     fun get(yandexTrackId: String): TrackLoudness? {
         if (!loaded.get()) loadFromDisk()

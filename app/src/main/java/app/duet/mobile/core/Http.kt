@@ -45,7 +45,7 @@ internal fun http(
         }
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+        val text = stream?.use { it.readBounded(if (status in 200..299) 16 * 1024 * 1024 else 256 * 1024).toString(Charsets.UTF_8) }.orEmpty()
         return status to text
     } finally {
         connection.disconnect()
@@ -73,3 +73,22 @@ internal fun Any?.asObject(): JSONObject = this as? JSONObject ?: JSONObject()
 internal fun Any?.asArray(): JSONArray = this as? JSONArray ?: JSONArray()
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+
+/** Limit actual decoded bytes, including chunked responses with no advertised length. */
+internal fun java.io.InputStream.readBounded(limit: Int, cancelled: () -> Boolean = { false }): ByteArray {
+    val result = java.io.ByteArrayOutputStream(minOf(limit, 16384))
+    val buf = ByteArray(16384)
+    while (true) {
+        if (cancelled()) throw kotlinx.coroutines.CancellationException()
+        val n = read(buf)
+        if (n < 0) return result.toByteArray()
+        if (n > limit - result.size()) throw java.io.IOException("Превышен размер ответа")
+        result.write(buf, 0, n)
+    }
+}
+
+internal fun requireCompleteBody(expected: Long, actual: Long) {
+    if (actual <= 0 || (expected >= 0 && expected != actual)) {
+        throw java.io.IOException("Размер файла не совпадает с ответом сервера")
+    }
+}

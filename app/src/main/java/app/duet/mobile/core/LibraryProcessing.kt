@@ -129,3 +129,14 @@ internal fun primaryArtistName(artist: String): String =
         .firstOrNull { it.isNotBlank() }
         ?.trim()
         .orEmpty()
+
+/** The text field narrows the screen, not the snapshot sent to the player. */
+internal fun favoriteOrder(
+    tracks: List<Track>, source: Source?, sort: LibrarySort, downloaded: Set<String>,
+    hideDuplicates: Boolean, priority: DuplicatePriority
+): DeduplicatedResult {
+    val filtered = tracks.matching(source, "")
+    val result = if (hideDuplicates && source == null) deduplicateTracks(filtered, downloaded, priority)
+        else DeduplicatedResult(filtered, 0)
+    return result.copy(tracks = sortLibraryTracks(result.tracks, sort, downloaded))
+}

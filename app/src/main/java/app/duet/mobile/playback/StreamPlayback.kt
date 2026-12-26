@@ -78,12 +78,23 @@ internal fun audioSourcesWithCatalog(
         .setReadTimeoutMs(15000)
         .setAllowCrossProtocolRedirects(false)
     val sources = DefaultDataSource.Factory(context, http)
-    val catalog = StreamCatalog { key ->
-        localId(key)?.let { id ->
-            LocalAudioManager.resolveLocalUriBlocking(id)
-                ?: throw IOException("Локальный файл не найден")
-        }
-            ?: previewId(key)?.let { YandexMusic.url(it, preview = true) }
+    val catalog = StreamCatalog(deviceUri = { key ->
+        val id = localId(key)
+        if (id != null) {
+            LocalAudioManager.resolveLocalUriBlocking(id) ?: throw IOException("Локальный файл не найден")
+        } else if (fullId(key) != null || vkId(key) != null) {
+            val settings = AppSettingsStore.state.value
+            val offline = offlineNow()
+            val saved = if (settings.preferDownloadedAudio || offline || !NetworkMonitor.status.value.isOnline) {
+                DownloadManager.resolveOfflineUriBlocking(key)
+            } else null
+            if (offline && saved == null) throw IOException("Трек не скачан для оффлайн-режима")
+            saved
+        } else null
+    }, fallbackDeviceUri = { key ->
+        if (fullId(key) != null || vkId(key) != null) DownloadManager.resolveOfflineUriBlocking(key) else null
+    }) { key ->
+        previewId(key)?.let { YandexMusic.url(it, preview = true) }
             ?: fullId(key)?.let { id -> resolveWithOptionalRescue(key, Source.YANDEX, id, metadataLookup) }
             ?: vkId(key)?.let { id -> resolveWithOptionalRescue(key, Source.VK, id, metadataLookup) }
             ?: NetworkDemo.url(key)
@@ -96,6 +107,11 @@ internal fun audioSourcesWithCatalog(
     return FormatAwareFactory(DefaultMediaSourceFactory(resolver), sources, catalog) to catalog
 }
 
+private fun offlineNow(): Boolean {
+    val settings = AppSettingsStore.state.value
+    return effectiveOfflineMode(settings.offlineMode, settings.autoOfflineOnNoNetwork, NetworkMonitor.status.value.isOnline)
+}
+
 private fun resolveWithOptionalRescue(
     mediaKey: String,
     service: Source,
@@ -103,23 +119,12 @@ private fun resolveWithOptionalRescue(
     metadataLookup: (String) -> StreamTrackMeta?
 ): String {
     val settings = AppSettingsStore.state.value
-    val offlineActive = effectiveOfflineMode(
-        manualOffline = settings.offlineMode,
-        autoOfflineOnNoNetwork = settings.autoOfflineOnNoNetwork,
-        isOnline = NetworkMonitor.status.value.isOnline
-    )
-    if (settings.preferDownloadedAudio || offlineActive) {
-        DownloadManager.resolveOfflineUriBlocking(mediaKey)?.let { return it }
-    }
-    if (offlineActive) {
-        throw IOException("Трек не скачан для оффлайн-режима")
-    }
+    if (offlineNow()) throw IOException("Включён оффлайн-режим")
     return try {
         Sources.resolveStream(service, nativeId)
     } catch (e: SessionExpiredError) {
         throw e
     } catch (primaryError: IOException) {
-        DownloadManager.resolveOfflineUriBlocking(mediaKey)?.let { return it }
         if (!settings.autoRescueUnavailable) throw primaryError
         val meta = metadataLookup(mediaKey) ?: throw primaryError
         Sources.resolveRescueStreamBlocking(

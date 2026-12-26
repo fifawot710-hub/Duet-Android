@@ -51,6 +51,7 @@ internal object DuetStorage {
             .replace(MULTI_SPACES, " ")
             .trim(' ', '.', '-')
             .take(maxLen)
+            .dropLastWhile { it.isHighSurrogate() }
             .trim(' ', '.', '-')
         return cleaned.ifEmpty { fallback }
     }
@@ -62,7 +63,14 @@ internal object DuetStorage {
             .take(32)
             .ifEmpty { "id" }
         val safeExt = extension.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.ifEmpty { "mp3" }
-        return "$safeArtist - $safeTitle [$safeId].$safeExt"
+        // Leave space for a collision suffix on older devices. File systems limit bytes, not chars.
+        val suffix = " [$safeId].$safeExt"
+        val label = "$safeArtist - $safeTitle"
+        var end = label.length
+        while (end > 0 && label.substring(0, end).toByteArray().size + suffix.length > 224) {
+            end = label.offsetByCodePoints(end, -1)
+        }
+        return label.substring(0, end).trimEnd() + suffix
     }
 
     fun serviceSubfolder(service: Source): String = when (service) {
@@ -122,7 +130,7 @@ internal object DuetStorage {
                     }
                 } ?: throw IOException("Не удалось открыть поток записи в Music/Duet")
                 val publish = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-                resolver.update(uri, publish, null, null)
+                check(resolver.update(uri, publish, null, null) == 1) { "Не удалось опубликовать файл" }
                 return PublishedAudioFile(uri.toString(), relPath, size)
             } catch (e: Exception) {
                 runCatching { resolver.delete(uri, null, null) }
@@ -142,11 +150,21 @@ internal object DuetStorage {
             File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir, "Duet/$sub")
         }
         rootDir.mkdirs()
-        val target = File(rootDir, fileName)
-        FileInputStream(tempFile).use { input ->
-            FileOutputStream(target).use { out ->
-                input.copyTo(out, bufferSize = 32_768)
+        // Never overwrite a pre-existing user file on Android 8/9.
+        var target = File(rootDir, fileName)
+        if (!target.createNewFile()) {
+            target = File(rootDir, "${fileName.substringBeforeLast('.')} - ${System.nanoTime()}.$extension")
+            check(target.createNewFile()) { "Имя файла уже занято" }
+        }
+        try {
+            FileInputStream(tempFile).use { input ->
+                FileOutputStream(target).use { out ->
+                    input.copyTo(out, bufferSize = 32_768)
+                }
             }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
         }
         runCatching {
             MediaScannerConnection.scanFile(
@@ -158,7 +176,7 @@ internal object DuetStorage {
         }
         return PublishedAudioFile(
             fileUri = Uri.fromFile(target).toString(),
-            relativePath = relPath,
+            relativePath = "$relDir/${target.name}",
             sizeBytes = target.length()
         )
     }
@@ -185,33 +203,35 @@ internal object DuetStorage {
             ?: runCatching { normalized.toUri().path }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
-    fun verifyAudioExists(context: Context, fileUri: String): Boolean {
+    // A provider error is not proof of deletion. Never discard the index on an I/O failure.
+    fun audioExists(context: Context, fileUri: String): Boolean? {
         if (fileUri.isBlank()) return false
-        return runCatching {
+        return try {
             val uri = fileUri.toUri()
             when (uri.scheme) {
-                "content" -> context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                    afd.length != 0L
-                } == true
-                "file" -> uri.path?.let { File(it).let { f -> f.isFile && f.length() > 0L } } == true
-                else -> File(fileUri).let { it.isFile && it.length() > 0L }
+                "content" -> context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length != 0L }
+                "file" -> uri.path?.let { File(it).let { f -> f.isFile && f.length() > 0L } }
+                else -> null
             }
-        }.getOrDefault(false)
-    }
-
-    fun deleteAudioFile(context: Context, fileUri: String) {
-        if (fileUri.isBlank()) return
-        runCatching {
-            val uri = fileUri.toUri()
-            when (uri.scheme) {
-                "content" -> context.contentResolver.delete(uri, null, null)
-                "file" -> uri.path?.let { File(it).delete() }
-                else -> File(fileUri).delete()
-            }
+        } catch (_: java.io.FileNotFoundException) {
+            false
+        } catch (_: Exception) {
+            null
         }
     }
 
-    // ---- Offline covers & lyrics (kept outside 30 MB LRU cache so airplane mode keeps art & text) ----
+    fun deleteAudioFile(context: Context, fileUri: String): Boolean {
+        if (fileUri.isBlank()) return true
+        return runCatching {
+            val uri = fileUri.toUri()
+            when (uri.scheme) {
+                "content" -> context.contentResolver.delete(uri, null, null) > 0 ||
+                    context.contentResolver.query(uri, arrayOf("_id"), null, null, null)?.use { it.count == 0 } == true
+                "file" -> deleteLocalAuxFile(fileUri)
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
 
     fun offlineCoversDir(context: Context): File = File(context.applicationContext.filesDir, "offline_covers")
     fun offlineLyricsDir(context: Context): File = File(context.applicationContext.filesDir, "offline_lyrics")
@@ -244,12 +264,13 @@ internal object DuetStorage {
         }.getOrNull()
     }
 
-    fun deleteLocalAuxFile(uriOrPath: String?) {
-        if (uriOrPath.isNullOrBlank()) return
-        runCatching {
+    fun deleteLocalAuxFile(uriOrPath: String?): Boolean {
+        if (uriOrPath.isNullOrBlank()) return true
+        return runCatching {
             val path = if (uriOrPath.startsWith("file:")) uriOrPath.toUri().path else uriOrPath
-            if (!path.isNullOrBlank()) File(path).delete()
-        }
+            val file = File(requireNotNull(path))
+            file.delete() || java.nio.file.Files.notExists(file.toPath())
+        }.getOrDefault(false)
     }
 
     fun saveOfflineLyrics(context: Context, trackKey: String, lyrics: TrackLyrics): String? = runCatching {

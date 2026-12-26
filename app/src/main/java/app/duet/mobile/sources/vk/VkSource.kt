@@ -25,7 +25,7 @@ import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.SignedIn
 import app.duet.mobile.sources.Sources
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -60,9 +60,9 @@ internal class VkSource(
     /** A walk already under way; a second caller waits on it instead of starting its own. */
     @Volatile private var likedInFlight: Deferred<FetchedLibrary>? = null
     /** Urls that came with a listing, so play time needs no second request. Read from the player's thread. */
-    private val streamHints = ConcurrentHashMap<String, String>()
+    private val streamHints = boundedVkCache()
     /** Access keys for search/playlist/wave tracks so audio.getById can refresh expired links. */
-    private val accessKeys = ConcurrentHashMap<String, String>()
+    private val accessKeys = boundedVkCache()
 
     override fun isConnected() = client != null
 
@@ -448,16 +448,7 @@ internal class VkSource(
         method: String,
         base: Map<String, String>
     ): List<Track> {
-        val out = mutableListOf<Track>()
-        val seen = HashSet<String>()
-        var offset = 0
-        for (page in 0 until 10) {
-            val result = pageWithRetries(api, method, base, offset)
-            for (t in result.tracks) if (seen.add(t.id)) out.add(t)
-            offset += result.tracks.size
-            if (result.tracks.isEmpty() || offset >= result.total || result.tracks.size < VK_PAGE_SIZE) break
-        }
-        return out
+        return loadVkCollection { offset -> pageWithRetries(api, method, base, offset) }
     }
 
     private suspend fun pageWithRetries(
@@ -521,7 +512,7 @@ internal class VkSource(
         for (i in 0 until items.length()) {
             mapRawAudio(items.getJSONObject(i))?.let(parsed::add)
         }
-        return VkAudioPage(parsed, count)
+        return VkAudioPage(parsed, count, items.length())
     }
 
     private fun mapRawAudio(a: JSONObject): Track? {
@@ -664,3 +655,8 @@ internal fun parseVkAddResult(response: Any?, accountId: String?): String? = whe
 
 
 internal fun vkDeleteConfirmed(value: Any?): Boolean = value == true || value?.toString() == "1"
+
+private fun boundedVkCache(): MutableMap<String, String> =
+    Collections.synchronizedMap(object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 16000
+    })

@@ -65,5 +65,6 @@ internal interface QueueStore {
     fun replace(snapshot: QueueSnapshot)
     fun updatePosition(currentIndex: Int, positionMs: Long, updatedAtMs: Long)
     fun updateModes(repeatMode: Int, shuffleEnabled: Boolean, updatedAtMs: Long) {}
+    fun updatePlayback(snapshot: QueueSnapshot) = replace(snapshot)
     fun clear()
 }

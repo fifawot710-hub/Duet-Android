@@ -215,41 +215,43 @@ class Collections(app: Application) : AndroidViewModel(app) {
     internal fun createDuetPlaylist(
         title: String,
         initialTracks: List<Track> = emptyList(),
-        onDone: (String) -> Unit = {}
+        onDone: (Int?) -> Unit
     ) {
         val clean = title.trim().ifEmpty { "Новый плейлист" }
         val id = UUID.randomUUID().toString().replace("-", "").take(12)
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                duetPlaylistDao.upsertPlaylist(DuetPlaylistRow(id, clean, now, now))
-                if (initialTracks.isNotEmpty()) {
-                    duetPlaylistDao.addTracks(id, initialTracks.mapIndexed { i, t -> t.toDuetPlaylistRow(id, i) }, now)
-                }
-            }
-            withContext(Dispatchers.Main) { onDone(id) }
+            val count = runCatching {
+                duetPlaylistDao.createWithTracks(
+                    DuetPlaylistRow(id, clean, now, now),
+                    initialTracks.mapIndexed { i, t -> t.toDuetPlaylistRow(id, i) }
+                )
+            }.getOrNull()
+            withContext(Dispatchers.Main) { onDone(count) }
         }
     }
 
-    internal fun renameDuetPlaylist(playlistId: String, title: String) {
-        val clean = title.trim()
-        if (clean.isEmpty()) return
+    internal fun renameDuetPlaylist(playlistId: String, title: String, onDone: (Boolean) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { duetPlaylistDao.renamePlaylist(playlistId, clean, System.currentTimeMillis()) }
+            val ok = runCatching {
+                title.isNotBlank() && duetPlaylistDao.renamePlaylist(playlistId, title.trim(), System.currentTimeMillis()) == 1
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onDone(ok) }
         }
     }
 
-    internal fun deleteDuetPlaylist(playlistId: String) {
+    internal fun deleteDuetPlaylist(playlistId: String, onDone: (Boolean) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { duetPlaylistDao.deletePlaylist(playlistId) }
+            val ok = runCatching { duetPlaylistDao.deletePlaylist(playlistId) == 1 }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onDone(ok) }
         }
     }
 
-    internal fun addTrackToDuetPlaylist(playlistId: String, track: Track, onDone: (Boolean) -> Unit = {}) {
+    internal fun addTrackToDuetPlaylist(playlistId: String, track: Track, onDone: (Boolean?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val added = runCatching {
                 duetPlaylistDao.addTracks(playlistId, listOf(track.toDuetPlaylistRow(playlistId, 0)), System.currentTimeMillis()) > 0
-            }.getOrDefault(false)
+            }.getOrNull()
             withContext(Dispatchers.Main) { onDone(added) }
         }
     }
@@ -617,7 +619,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 offlineActive,
                 DownloadManager.state,
                 LocalAudioManager.state
-            ) { off, dl, loc -> Triple(off, dl.doneCount, loc.tracks.size to loc.folders.map { it.mode }) }
+            ) { off, dl, loc -> Triple(off, dl.doneItems, loc) }
                 .distinctUntilChanged()
                 .collect {
                     publish()

@@ -166,6 +166,7 @@ class Stage4PlayerTest {
             override fun currentPositionMs() = 42_000L
             override fun isPlaying() = false
             override fun repeatMode() = liveRepeat
+            override fun reconcile(items: List<PersistedQueueItem>, current: Int) = error("Unexpected partial restore")
             override fun restorePaused(items: List<PersistedQueueItem>, startIndex: Int, positionMs: Long, repeatMode: Int) {}
         }
         val ctl1 = QueueStateController(store, port1, scope1, ioDispatcher = Dispatchers.Unconfined)
@@ -191,6 +192,7 @@ class Stage4PlayerTest {
             override fun currentPositionMs() = 42_000L
             override fun isPlaying() = false
             override fun repeatMode() = restoredRepeat
+            override fun reconcile(items: List<PersistedQueueItem>, current: Int) = error("Unexpected partial restore")
             override fun restorePaused(items: List<PersistedQueueItem>, startIndex: Int, positionMs: Long, repeatMode: Int) {
                 restoredItems = items
                 restoredRepeat = repeatMode

@@ -17,9 +17,12 @@ import java.util.concurrent.ConcurrentHashMap
 class StreamCatalog(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val prefetchTtlMs: Long = PREFETCH_TTL_MS,
+    // Only the app's local library/download index can supply device addresses.
+    private val deviceUri: (String) -> String? = { null },
+    private val fallbackDeviceUri: (String) -> String? = { null },
     private val resolve: (String) -> String?
 ) {
-    constructor(resolve: (String) -> String?) : this(System::currentTimeMillis, PREFETCH_TTL_MS, resolve)
+    constructor(resolve: (String) -> String?) : this(resolve = resolve, deviceUri = { null })
     private class Prefetched(val url: String, val storedAtMs: Long)
     private val prefetched = ConcurrentHashMap<String, Prefetched>()
 
@@ -29,10 +32,25 @@ class StreamCatalog(
         val key = address.removePrefix("duet://")
         if (address != "duet://$key" || !KEY.matches(key)) throw IOException("Invalid media key")
         val cached = prefetched.remove(key)
+        fun validateDevice(target: String): String {
+            val uri = runCatching { URI(target) }.getOrNull()
+            val valid = when (uri?.scheme) {
+                "content" -> !uri.rawAuthority.isNullOrBlank() && uri.rawUserInfo == null && !uri.rawPath.isNullOrEmpty()
+                "file" -> uri.rawAuthority.isNullOrEmpty() && uri.path?.startsWith("/") == true
+                else -> false
+            }
+            if (!valid) throw IOException("Invalid device audio address")
+            return target
+        }
+        deviceUri(key)?.let { return validateDevice(it) }
         if (cached != null && nowMs() - cached.storedAtMs <= prefetchTtlMs) {
             return cached.url
         }
-        return resolveAndValidate(key)
+        return try {
+            resolveAndValidate(key)
+        } catch (e: IOException) {
+            fallbackDeviceUri(key)?.let { validateDevice(it) } ?: throw e
+        }
     }
 
     /** Quietly resolve the next track's URL into memory; never throws. */

@@ -1,6 +1,7 @@
 package app.duet.mobile.local
 
 import android.content.Context
+import app.duet.mobile.core.readBounded
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 internal data class LocalAudioSnapshot(
@@ -39,7 +42,8 @@ internal object LocalAudioManager {
     private const val MAX_SCAN_DEPTH = 8
     private const val MAX_TRACKS_PER_FOLDER = 8_000
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val trackById = ConcurrentHashMap<String, LocalTrackRow>()
 
     private val _state = MutableStateFlow(LocalAudioSnapshot())
@@ -83,29 +87,27 @@ internal object LocalAudioManager {
             onResult("Папка Music/Duet используется для загрузок Дуэта и подключается автоматически")
             return
         }
-        runCatching {
+        try {
             ctx.contentResolver.takePersistableUriPermission(
                 treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+        } catch (_: Exception) {
+            onResult("Не удалось сохранить доступ к папке. Выберите её ещё раз.")
+            return
         }
         val name = extractDisplayFolderName(uriString)
         val now = System.currentTimeMillis()
         scope.launch {
-            runCatching {
-                d.upsertFolder(
-                    LocalFolderRow(
-                        treeUri = uriString,
-                        displayName = name,
-                        mode = mode.name,
-                        addedAtMs = now,
-                        lastScannedMs = 0L,
-                        trackCount = 0
-                    )
-                )
+            val found = runCatching {
+                val row = LocalFolderRow(uriString, name, mode.name, now, 0L, 0)
+                if (d.insertFolder(row) == -1L) d.updateFolderMode(uriString, mode.name)
+                scanFolderInternal(uriString)
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                onResult(if (found == null) "Не удалось прочитать папку. Повторите сканирование."
+                    else "Папка «$name» добавлена ($found треков)")
             }
-            val found = scanFolderInternal(uriString)
-            onResult("Папка «$name» добавлена (${found} треков)")
         }
     }
 
@@ -132,22 +134,19 @@ internal object LocalAudioManager {
         }
     }
 
-    fun rescanFolder(treeUri: String, onDone: (Int) -> Unit = {}) {
+    fun rescanFolder(treeUri: String, onDone: (Int?) -> Unit = {}) {
         scope.launch {
             val count = scanFolderInternal(treeUri)
-            onDone(count)
+            withContext(Dispatchers.Main) { onDone(count) }
         }
     }
 
-    fun rescanAll(onDone: (Int) -> Unit = {}) {
+    fun rescanAll(onDone: (Int?) -> Unit = {}) {
         val d = dao ?: return
         scope.launch {
-            val folders = runCatching { d.getFolders() }.getOrDefault(emptyList())
-            var total = 0
-            for (folder in folders) {
-                total += scanFolderInternal(folder.treeUri)
-            }
-            onDone(total)
+            val counts = runCatching { d.getFolders().map { scanFolderInternal(it.treeUri) } }.getOrNull()
+            val total = counts?.takeIf { null !in it }?.filterNotNull()?.sum()
+            withContext(Dispatchers.Main) { onDone(total) }
         }
     }
 
@@ -178,20 +177,20 @@ internal object LocalAudioManager {
         return runCatching {
             val treeUri = row.folderUri.toUri()
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            val lrcUri = findFileByNameInTree(context, treeUri, rootDocId, targetName, depth = 0) ?: return null
-            context.contentResolver.openInputStream(lrcUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            val audioId = DocumentsContract.getDocumentId(row.fileUri.toUri())
+            val lrcUri = findFileByNameInTree(context, treeUri, rootDocId, audioId, targetName, depth = 0) ?: return null
+            context.contentResolver.openInputStream(lrcUri)?.use { it.readBounded(1024 * 1024).toString(Charsets.UTF_8) }
         }.getOrNull()
     }
 
-    private fun scanFolderInternal(folderUriStr: String): Int {
-        val ctx = appContext ?: return 0
-        val d = dao ?: return 0
-        _state.value = _state.value.copy(scanning = true)
+    private fun scanFolderInternal(folderUriStr: String): Int? {
+        val ctx = appContext ?: return null
+        val d = dao ?: return null
+        _state.update { it.copy(scanning = true) }
         return try {
             val treeUri = folderUriStr.toUri()
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            val existingByUri = runCatching { d.getTracksInFolder(folderUriStr) }
-                .getOrDefault(emptyList())
+            val existingByUri = d.getTracksInFolder(folderUriStr)
                 .associateBy { it.fileUri }
             val minDurationMs = AppSettingsStore.state.value.minLocalDurationSec * 1000L
             val collected = ArrayList<LocalTrackRow>()
@@ -212,9 +211,9 @@ internal object LocalAudioManager {
             collected.size
         } catch (e: Exception) {
             DiagnosticsLog.record("LOCAL", "Folder scan failed: ${e.javaClass.simpleName}")
-            0
+            null
         } finally {
-            _state.value = _state.value.copy(scanning = false)
+            _state.update { it.copy(scanning = false) }
         }
     }
 
@@ -228,7 +227,7 @@ internal object LocalAudioManager {
         minDurationMs: Long,
         out: MutableList<LocalTrackRow>
     ) {
-        if (depth > MAX_SCAN_DEPTH || out.size >= MAX_TRACKS_PER_FOLDER) return
+        check(depth <= MAX_SCAN_DEPTH) { "Folder depth limit" }
         if (isDuetDownloadsPath(parentDocId)) return
 
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
@@ -239,54 +238,59 @@ internal object LocalAudioManager {
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED
         )
-        runCatching {
-            ctx.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-                val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        // An unavailable or still-loading provider is not an empty folder.
+        val result = checkNotNull(ctx.contentResolver.query(childrenUri, projection, null, null, null))
+        result.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-                while (cursor.moveToNext() && out.size < MAX_TRACKS_PER_FOLDER) {
-                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
-                    val displayName = (if (nameIdx >= 0) cursor.getString(nameIdx) else null).orEmpty()
-                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null).orEmpty()
-                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
-                    val lastMod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+            check(nameIdx >= 0 && mimeIdx >= 0)
+            while (cursor.moveToNext()) {
+                val docId = checkNotNull(cursor.getString(idIdx))
+                val displayName = checkNotNull(cursor.getString(nameIdx))
+                val mime = checkNotNull(cursor.getString(mimeIdx))
+                val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                val lastMod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
 
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        if (!displayName.startsWith(".") && !isDuetDownloadsPath(docId)) {
-                            walkTree(ctx, treeUri, folderUriStr, docId, depth + 1, existingByUri, minDurationMs, out)
-                        }
-                        continue
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (!displayName.startsWith(".") && !isDuetDownloadsPath(docId)) {
+                        walkTree(ctx, treeUri, folderUriStr, docId, depth + 1, existingByUri, minDurationMs, out)
                     }
+                    continue
+                }
 
-                    if (!isAudioFileName(displayName) && !mime.startsWith("audio/")) continue
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    val uriStr = docUri.toString()
+                if (!isAudioFileName(displayName) && !mime.startsWith("audio/")) continue
+                check(out.size < MAX_TRACKS_PER_FOLDER) { "Track limit" }
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                val uriStr = docUri.toString()
 
-                    val cached = existingByUri[uriStr]
-                    if (cached != null && cached.sizeBytes == size && cached.lastModifiedMs == lastMod) {
-                        if (minDurationMs <= 0L || cached.durationMs == 0L || cached.durationMs >= minDurationMs) {
-                            out.add(cached)
-                        }
-                        continue
+                val cached = existingByUri[uriStr]
+                if (cached != null && cached.sizeBytes == size && cached.lastModifiedMs == lastMod) {
+                    if (minDurationMs <= 0L || cached.durationMs == 0L || cached.durationMs >= minDurationMs) {
+                        out.add(cached)
                     }
+                    continue
+                }
 
-                    val extracted = extractTrackMetadata(
-                        ctx = ctx,
-                        docUri = docUri,
-                        uriStr = uriStr,
-                        folderUriStr = folderUriStr,
-                        fileName = displayName,
-                        sizeBytes = size,
-                        lastModifiedMs = lastMod
-                    )
-                    if (minDurationMs <= 0L || extracted.durationMs == 0L || extracted.durationMs >= minDurationMs) {
-                        out.add(extracted)
-                    }
+                val extracted = extractTrackMetadata(
+                    ctx = ctx,
+                    docUri = docUri,
+                    uriStr = uriStr,
+                    folderUriStr = folderUriStr,
+                    fileName = displayName,
+                    sizeBytes = size,
+                    lastModifiedMs = lastMod
+                )
+                if (minDurationMs <= 0L || extracted.durationMs == 0L || extracted.durationMs >= minDurationMs) {
+                    out.add(extracted)
                 }
             }
+            val extras = cursor.extras
+            check(!extras.getBoolean(DocumentsContract.EXTRA_LOADING) &&
+                !extras.containsKey(DocumentsContract.EXTRA_ERROR))
         }
     }
 
@@ -345,6 +349,7 @@ internal object LocalAudioManager {
         ctx: Context,
         treeUri: Uri,
         parentDocId: String,
+        audioId: String,
         targetFileName: String,
         depth: Int
     ): Uri? {
@@ -355,6 +360,9 @@ internal object LocalAudioManager {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
+        val directories = mutableListOf<String>()
+        var containsAudio = false
+        var sidecar: Uri? = null
         ctx.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
             val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
@@ -364,12 +372,17 @@ internal object LocalAudioManager {
                 val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null).orEmpty()
                 val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null).orEmpty()
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    val found = findFileByNameInTree(ctx, treeUri, docId, targetFileName, depth + 1)
-                    if (found != null) return found
+                    directories += docId
+                } else if (docId == audioId) {
+                    containsAudio = true
                 } else if (name.equals(targetFileName, ignoreCase = true)) {
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    sidecar = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                 }
             }
+        }
+        if (containsAudio) return sidecar
+        for (dir in directories) {
+            findFileByNameInTree(ctx, treeUri, dir, audioId, targetFileName, depth + 1)?.let { return it }
         }
         return null
     }

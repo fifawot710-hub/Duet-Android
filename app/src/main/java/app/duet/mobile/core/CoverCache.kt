@@ -25,7 +25,11 @@ internal object CoverCache {
     private const val DEFAULT_MAX_DISK_BYTES = 30L * 1024L * 1024L
     private const val MAX_SINGLE_BYTES = 2 * 1024 * 1024
     @Volatile private var maxDiskBytes: Long = DEFAULT_MAX_DISK_BYTES
-    private val memory = object : LruCache<String, Bitmap>(64) {}
+    private val memory = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
+    private val diskRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val diskChanges: kotlinx.coroutines.flow.StateFlow<Long> = diskRevision
     private val diskLock = Any()
 
     fun setMaxDiskMb(context: Context, mb: Int) {
@@ -55,6 +59,7 @@ internal object CoverCache {
         val dir = File(context.applicationContext.cacheDir, "covers")
         synchronized(diskLock) {
             dir.listFiles()?.forEach { runCatching { it.delete() } }
+            diskRevision.value++
         }
     }
 
@@ -64,8 +69,9 @@ internal object CoverCache {
         val dir = File(context.applicationContext.cacheDir, "covers")
         val file = File(dir, hashKey(url))
         synchronized(diskLock) {
-            if (!file.isFile) return null
-            return runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            if (!file.isFile || file.length() > MAX_SINGLE_BYTES) return null
+            file.setLastModified(System.currentTimeMillis())
+            return runCatching { file.inputStream().use { it.readBounded(MAX_SINGLE_BYTES) } }.getOrNull()?.takeIf { it.isNotEmpty() }
         }
     }
 
@@ -124,7 +130,7 @@ internal object CoverCache {
 
     private fun readLocalImage(file: File): Bitmap? {
         if (!file.isFile) return null
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        val bytes = runCatching { file.inputStream().use { it.readBounded(MAX_SINGLE_BYTES) } }.getOrNull() ?: return null
         return decodeBounded(bytes)
     }
 
@@ -135,7 +141,7 @@ internal object CoverCache {
 
     private fun readDisk(file: File): Bitmap? {
         if (!file.isFile) return null
-        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        val bytes = runCatching { file.inputStream().use { it.readBounded(MAX_SINGLE_BYTES) } }.getOrNull() ?: return null
         val bmp = decodeBounded(bytes)
         if (bmp != null) {
             runCatching { file.setLastModified(System.currentTimeMillis()) }
@@ -153,6 +159,7 @@ internal object CoverCache {
                 FileOutputStream(tmp).use { it.write(bytes) }
                 if (!tmp.renameTo(file)) tmp.delete()
                 trimDiskLocked(dir)
+                diskRevision.value++
             }
         }
     }

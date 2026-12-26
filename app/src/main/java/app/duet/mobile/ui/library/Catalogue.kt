@@ -24,16 +24,15 @@ import app.duet.mobile.core.LibrarySort
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.clock
-import app.duet.mobile.core.deduplicateTracks
+import app.duet.mobile.core.favoriteOrder
 import app.duet.mobile.core.matching
-import app.duet.mobile.core.sortLibraryTracks
 import app.duet.mobile.downloads.DOWNLOAD_STATUS_DONE
 import app.duet.mobile.downloads.DOWNLOAD_STATUS_DOWNLOADING
 import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
 import app.duet.mobile.downloads.DownloadsSnapshot
 import app.duet.mobile.playback.asMediaItem
 import app.duet.mobile.queue.isDirectlyPlayable
-import app.duet.mobile.queue.playlist
+import app.duet.mobile.queue.favoritePlayback
 import app.duet.mobile.sync.Library
 import app.duet.mobile.ui.collection.trackCountLabel
 import app.duet.mobile.ui.components.CoverArt
@@ -96,18 +95,12 @@ internal fun ColumnScope.Catalogue(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val offlineReadyKeys = downloads.doneTrackKeys
-    val processed = remember(library, filter, query, librarySort, hideDuplicates, duplicatePriority, offlineReadyKeys) {
-        val base = library.tracks.matching(filter, query)
-        val deduped = if (hideDuplicates && filter == null) {
-            deduplicateTracks(base, offlineReadyKeys, duplicatePriority)
-        } else {
-            app.duet.mobile.core.DeduplicatedResult(base, 0)
-        }
-        val sorted = sortLibraryTracks(deduped.tracks, librarySort, offlineReadyKeys)
-        sorted to deduped.hiddenCount
+    val processed = remember(library.tracks, filter, librarySort, hideDuplicates, duplicatePriority, offlineReadyKeys) {
+        favoriteOrder(library.tracks, filter, librarySort, offlineReadyKeys, hideDuplicates, duplicatePriority)
     }
-    val results = processed.first
-    val hiddenDuplicatesCount = processed.second
+    val order = processed.tracks
+    val results = remember(order, query) { order.matching(null, query) }
+    val hiddenDuplicatesCount = if (query.isBlank()) processed.hiddenCount else 0
     var sortMenuOpen by remember { mutableStateOf(false) }
     val playableCount = remember(results, connected, offlineReadyKeys) {
         results.count { it.isDirectlyPlayable(connected, offlineReadyKeys) }
@@ -170,12 +163,12 @@ internal fun ColumnScope.Catalogue(
         }
         return
     }
-    var pending by remember(results, connected, offlineReadyKeys) { mutableStateOf<Track?>(null) }
+    var pending by remember(order, connected, offlineReadyKeys, offlineActive) { mutableStateOf<Track?>(null) }
     val start by rememberUpdatedState(play)
-    LaunchedEffect(pending, results, connected, offlineReadyKeys) {
+    LaunchedEffect(pending, order, connected, offlineReadyKeys, offlineActive) {
         val selected = pending ?: return@LaunchedEffect
         val queue = withContext(Dispatchers.Default) {
-            playlist(results, selected, connected, offlineReadyKeys)?.let { plan ->
+            favoritePlayback(order, selected, connected, offlineReadyKeys, offlineActive)?.let { plan ->
                 plan.items.map { it.asMediaItem() } to plan.start
             }
         }
@@ -292,7 +285,7 @@ internal fun ColumnScope.Catalogue(
             OutlinedButton(
                 onClick = {
                     focus.clearFocus()
-                    playShuffled(results)
+                    playShuffled(order)
                 },
                 modifier = Modifier
                     .weight(1f)

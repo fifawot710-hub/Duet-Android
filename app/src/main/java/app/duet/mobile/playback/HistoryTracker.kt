@@ -40,14 +40,16 @@ internal data class TrackedPlayback(
 internal class HistoryTracker(
     private val isEnabled: () -> Boolean,
     private val onCommit: (PlayHistoryRow) -> Unit,
-    private val clockMs: () -> Long = System::currentTimeMillis,
-    private val wallNowMs: () -> Long = System::currentTimeMillis
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val wallNowMs: () -> Long = System::currentTimeMillis,
+    private val onProgress: (id: Long, listenedMs: Long) -> Unit = { _, _ -> }
 ) {
     private var current: TrackedPlayback? = null
     private var playing = false
     private var lastTickMs: Long? = null
     private var listenedMs = 0L
-    private var committed = false
+    private var committedMs = 0L
+    private var playId = 0L
 
     fun onTrackChanged(next: TrackedPlayback?) {
         if (current != null && next != null && current?.mediaKey == next.mediaKey) {
@@ -58,7 +60,7 @@ internal class HistoryTracker(
         flushCurrent()
         current = next
         listenedMs = 0L
-        committed = false
+        committedMs = 0L
         lastTickMs = if (playing && next != null) clockMs() else null
     }
 
@@ -83,31 +85,39 @@ internal class HistoryTracker(
     fun onTrackRestarted() {
         flushCurrent()
         listenedMs = 0L
-        committed = false
+        committedMs = 0L
         lastTickMs = if (playing && current != null) clockMs() else null
     }
 
     fun flushCurrent() {
         accumulateStep()
         commitIfQualified()
-        lastTickMs = null
+        lastTickMs = if (playing && current != null) clockMs() else null
     }
 
     private fun accumulateStep() {
         val prev = lastTickMs ?: return
         val now = clockMs()
         val delta = (now - prev).coerceIn(0L, HISTORY_MAX_STEP_MS)
-        listenedMs += delta
+        if (isEnabled()) listenedMs += delta
         lastTickMs = now
     }
 
     private fun commitIfQualified() {
         val item = current ?: return
-        if (committed || !isEnabled()) return
+        if (!isEnabled() || listenedMs <= committedMs) return
+        if (committedMs > 0) {
+            committedMs = listenedMs
+            onProgress(playId, listenedMs)
+            return
+        }
         if (!qualifiesForHistory(listenedMs, item.durationMs)) return
-        committed = true
+        // Negative IDs do not collide with Room's existing autoincrement sequence.
+        playId = java.util.UUID.randomUUID().mostSignificantBits or Long.MIN_VALUE
+        committedMs = listenedMs
         onCommit(
             PlayHistoryRow(
+                id = playId,
                 mediaKey = item.mediaKey,
                 service = item.service.name,
                 trackId = item.trackId,

@@ -795,7 +795,10 @@ private fun AppSettingsContent(
     var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(settings.coverCacheLimitMb) {
-        coverBytes = CoverCache.diskUsageBytes(context)
+        CoverCache.diskChanges.collect {
+            kotlinx.coroutines.delay(250)
+            coverBytes = CoverCache.diskUsageBytes(context)
+        }
     }
 
     // 1. Поведение и интерфейс
@@ -1676,12 +1679,14 @@ private fun PlaybackSettingsContent(
 
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
 
+            var balanceDraft by remember { mutableStateOf<Float?>(null) }
+            val balance = balanceDraft ?: settings.vkBalanceDb
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Баланс громкости VK: ${formatDb(settings.vkBalanceDb)}",
+                    text = "Баланс громкости VK: ${formatDb(balance)}",
                     color = Color(0xFFF6F4FC),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -1699,8 +1704,12 @@ private fun PlaybackSettingsContent(
                 fontSize = 12.sp
             )
             Slider(
-                value = settings.vkBalanceDb,
-                onValueChange = { AppSettingsStore.setVkBalanceDb(it) },
+                value = balance,
+                onValueChange = { balanceDraft = it },
+                onValueChangeFinished = {
+                    balanceDraft?.let(AppSettingsStore::setVkBalanceDb)
+                    balanceDraft = null
+                },
                 valueRange = -6f..6f,
                 steps = 23,
                 modifier = Modifier.fillMaxWidth()
@@ -1761,7 +1770,8 @@ private fun PlaybackSettingsContent(
             }
 
             EQ_BAND_LABELS.forEachIndexed { idx, freqLabel ->
-                val value = settings.eqBandsDb.getOrElse(idx) { 0f }
+                var draft by remember(idx) { mutableStateOf<Float?>(null) }
+                val value = draft ?: settings.eqBandsDb.getOrElse(idx) { 0f }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1775,7 +1785,11 @@ private fun PlaybackSettingsContent(
                     )
                     Slider(
                         value = value,
-                        onValueChange = { AppSettingsStore.setEqBandDb(idx, it) },
+                        onValueChange = { draft = it },
+                        onValueChangeFinished = {
+                            draft?.let { AppSettingsStore.setEqBandDb(idx, it) }
+                            draft = null
+                        },
                         valueRange = -10f..10f,
                         steps = 39,
                         modifier = Modifier.weight(1f)
@@ -2145,7 +2159,10 @@ private fun DiagnosticsSettingsContent(
     var coverBytes by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
-        coverBytes = CoverCache.diskUsageBytes(context)
+        CoverCache.diskChanges.collect {
+            kotlinx.coroutines.delay(250)
+            coverBytes = CoverCache.diskUsageBytes(context)
+        }
     }
 
     val r128Count = remember(audio, library?.tracks?.size) { Sources.loudness.size() }
