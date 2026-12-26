@@ -82,6 +82,10 @@ import app.duet.mobile.ui.settings.SettingsSection
 import app.duet.mobile.ui.theme.gold
 import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
+import app.duet.mobile.ui.theme.DuetResources
+import app.duet.mobile.ui.theme.LegacyDuetTheme
+import app.duet.mobile.R
+import androidx.compose.ui.res.stringResource
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.sky
 import app.duet.mobile.ui.theme.sub
@@ -505,15 +509,7 @@ fun Duet(
         }
     }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = sky,
-            surface = paper,
-            background = paper,
-            onSurface = Color(0xFFF6F4FC),
-            surfaceVariant = panel
-        )
-    ) {
+    DuetShell {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 val pending = signing
@@ -939,7 +935,10 @@ fun Duet(
                             )
                         }
 
-                        val labels = listOf("Волна", "Избранное", "Поиск", "Настройки")
+                        val labels = listOf(
+                            stringResource(R.string.nav_wave), stringResource(R.string.nav_library),
+                            stringResource(R.string.nav_search), stringResource(R.string.nav_settings)
+                        )
                         val icons = listOf(
                             PlayerIcons.Wave,
                             Icons.Default.Favorite,
@@ -1028,4 +1027,10 @@ fun Duet(
             }
         }
     }
+}
+
+@Composable
+private fun DuetShell(content: @Composable () -> Unit) {
+    val ui by AppSettingsStore.interfaceSettings.collectAsStateWithLifecycle()
+    DuetResources(ui.language) { LegacyDuetTheme(content) }
 }

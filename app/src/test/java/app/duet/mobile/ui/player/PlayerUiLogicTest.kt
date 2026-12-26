@@ -107,10 +107,10 @@ class PlayerUiLogicTest {
     }
 
     @Test fun accountsSummaryDescribesConnectedServicesClearly() {
-        assertEquals("Яндекс Музыка и VK Музыка", accountsSummary(emptySet()))
-        assertEquals("Подключён Яндекс · VK не подключён", accountsSummary(setOf(Source.YANDEX)))
-        assertEquals("Подключён VK · Яндекс не подключён", accountsSummary(setOf(Source.VK)))
-        assertEquals("Яндекс и VK подключены", accountsSummary(setOf(Source.YANDEX, Source.VK)))
+        assertEquals(app.duet.mobile.R.string.accounts_hint, accountsSummary(emptySet()))
+        assertEquals(app.duet.mobile.R.string.ya_connected, accountsSummary(setOf(Source.YANDEX)))
+        assertEquals(app.duet.mobile.R.string.vk_connected, accountsSummary(setOf(Source.VK)))
+        assertEquals(app.duet.mobile.R.string.both_connected, accountsSummary(setOf(Source.YANDEX, Source.VK)))
     }
 
     @Test fun syncTimeAndPlaylistCountLabelsFormatProperly() {

@@ -310,6 +310,9 @@ internal object AppSettingsStore {
 
     private val _state = MutableStateFlow(AppSettings())
     val state: StateFlow<AppSettings> = _state.asStateFlow()
+    // Theme changes must not notify the audio service or restart network work.
+    private val _interface = MutableStateFlow(InterfaceSettings())
+    val interfaceSettings = _interface.asStateFlow()
 
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
@@ -351,6 +354,11 @@ internal object AppSettingsStore {
                     } else {
                         eqPreset.bandsDb
                     }
+                    _interface.value = InterfaceSettings(
+                        appearance = AppearancePrefs.read(prefs),
+                        previewLook = AppearancePrefs.preview(prefs),
+                        language = AppearancePrefs.language(prefs)
+                    )
                     val parsed = AppSettings(
                         notificationTapAction = NotificationTapAction.fromName(prefs[KEY_NOTIFICATION_TAP]),
                         startTab = StartTab.fromName(prefs[KEY_START_TAB]),
@@ -399,9 +407,10 @@ internal object AppSettingsStore {
                         minLocalDurationSec = prefs[KEY_MIN_LOCAL_DURATION_SEC]
                             ?.takeIf { it in MIN_LOCAL_DURATION_OPTIONS_SEC } ?: 15
                     )
+                    val behaviorChanged = !_loaded.value || parsed != _state.value
                     _state.value = parsed
                     _loaded.value = true
-                    applySideEffects(parsed)
+                    if (behaviorChanged) applySideEffects(parsed)
                 }
         }
     }
@@ -536,6 +545,10 @@ internal object AppSettingsStore {
         prefs.remove(KEY_LYRICS_AUTO_SCROLL)
         prefs.remove(KEY_LYRICS_KEEP_SCREEN_ON)
     }
+
+    fun setPreview(value: Look) = update { AppearancePrefs.setPreview(it, value) }
+    fun setLanguage(value: AppLanguage) = update { AppearancePrefs.setLanguage(it, value) }
+    fun setAppearance(value: Appearance) = update { AppearancePrefs.write(it, value) }
 
     private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         if (dataStore == null || writes.trySend(block).isFailure) {

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import app.duet.mobile.ui.components.controlledSliderState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,6 +82,8 @@ import app.duet.mobile.ui.components.SyncWarning
 import app.duet.mobile.ui.player.PlayerIcons
 import app.duet.mobile.ui.theme.gold
 import app.duet.mobile.ui.theme.panel
+import androidx.compose.ui.res.stringResource
+import app.duet.mobile.R
 import app.duet.mobile.ui.theme.paper
 import app.duet.mobile.ui.theme.rounded
 import app.duet.mobile.ui.theme.sky
@@ -92,20 +95,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal enum class SettingsSection(val title: String) {
-    ACCOUNTS("Аккаунты"),
-    APPEARANCE("Оформление"),
-    APP("Приложение"),
-    PLAYBACK("Воспроизведение"),
-    OFFLINE("Загрузки и оффлайн"),
-    DIAGNOSTICS("Диагностика")
+internal enum class SettingsSection(val titleId: Int) {
+    ACCOUNTS(R.string.accounts),
+    APPEARANCE(R.string.appearance),
+    APP(R.string.application),
+    PLAYBACK(R.string.playback),
+    OFFLINE(R.string.offline),
+    DIAGNOSTICS(R.string.diagnostics)
 }
 
-internal fun accountsSummary(connected: Set<Source>): String = when {
-    Source.YANDEX in connected && Source.VK in connected -> "Яндекс и VK подключены"
-    Source.YANDEX in connected -> "Подключён Яндекс · VK не подключён"
-    Source.VK in connected -> "Подключён VK · Яндекс не подключён"
-    else -> "Яндекс Музыка и VK Музыка"
+internal fun accountsSummary(connected: Set<Source>): Int = when {
+    Source.YANDEX in connected && Source.VK in connected -> R.string.both_connected
+    Source.YANDEX in connected -> R.string.ya_connected
+    Source.VK in connected -> R.string.vk_connected
+    else -> R.string.accounts_hint
 }
 
 internal fun playlistCountLabel(count: Int): String {
@@ -164,7 +167,7 @@ internal fun SettingsScreen(
             onSelect = onSelectSection
         )
         SettingsSection.ACCOUNTS -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
             AccountsSettingsContent(
@@ -177,21 +180,13 @@ internal fun SettingsScreen(
             )
         }
         SettingsSection.APPEARANCE -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
-            SettingsPlaceholderCard(
-                icon = PlayerIcons.Palette,
-                heading = "Настройки оформления скоро появятся",
-                planned = listOf(
-                    "Готовые темы: Duet, Midnight (OLED), Pure Android и другие",
-                    "Полная кастомизация цветов, шрифтов, иконок и форм",
-                    "Отдельное оформление экрана плеера и полосы прогресса"
-                )
-            )
+            AppearancePreview(AppSettingsStore.interfaceSettings.collectAsStateWithLifecycle().value)
         }
         SettingsSection.APP -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
             AppSettingsContent(
@@ -205,7 +200,7 @@ internal fun SettingsScreen(
             )
         }
         SettingsSection.PLAYBACK -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
             PlaybackSettingsContent(
@@ -214,7 +209,7 @@ internal fun SettingsScreen(
             )
         }
         SettingsSection.OFFLINE -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
             OfflineSettingsContent(
@@ -223,7 +218,7 @@ internal fun SettingsScreen(
             )
         }
         SettingsSection.DIAGNOSTICS -> SettingsSubPage(
-            title = section.title,
+            title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
         ) {
             DiagnosticsSettingsContent(
@@ -245,6 +240,13 @@ internal fun SettingsScreen(
 }
 
 @Composable
+private fun localizedSize(bytes: Long): String {
+    val locale = androidx.compose.ui.platform.LocalResources.current.configuration.locales[0]
+    return if (locale.language == "en") String.format(locale, "%.1f MB", bytes / 1048576.0)
+    else formatBytes(bytes)
+}
+
+@Composable
 private fun SettingsHome(
     connected: Set<Source>,
     offlineActive: Boolean,
@@ -254,10 +256,10 @@ private fun SettingsHome(
     val downloads by DownloadManager.state.collectAsStateWithLifecycle()
     val localState by LocalAudioManager.state.collectAsStateWithLifecycle()
     val offlineSummary = buildList {
-        if (offlineActive) add("Оффлайн включён")
-        if (downloads.doneCount > 0) add("Скачано: ${downloads.doneCount} (${formatBytes(downloads.totalBytes)})")
-        if (localState.folders.isNotEmpty()) add("Папок: ${localState.folders.size}")
-    }.joinToString(" · ").ifEmpty { "Оффлайн-режим, Music/Duet и локальные папки" }
+        if (offlineActive) add(stringResource(R.string.offline_on))
+        if (downloads.doneCount > 0) add(stringResource(R.string.downloaded_total, downloads.doneCount, localizedSize(downloads.totalBytes)))
+        if (localState.folders.isNotEmpty()) add(stringResource(R.string.local_folders, localState.folders.size))
+    }.joinToString(" · ").ifEmpty { stringResource(R.string.offline_hint) }
 
     Column(
         modifier = Modifier
@@ -267,7 +269,7 @@ private fun SettingsHome(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Настройки",
+            text = stringResource(R.string.nav_settings),
             fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
             color = Color(0xFFF6F4FC),
@@ -276,46 +278,46 @@ private fun SettingsHome(
 
         SettingsMenuCard(
             icon = Icons.Default.AccountCircle,
-            title = SettingsSection.ACCOUNTS.title,
-            subtitle = accountsSummary(connected),
+            title = stringResource(SettingsSection.ACCOUNTS.titleId),
+            subtitle = stringResource(accountsSummary(connected)),
             onClick = { onSelect(SettingsSection.ACCOUNTS) }
         )
         SettingsMenuCard(
             icon = PlayerIcons.Palette,
-            title = SettingsSection.APPEARANCE.title,
-            subtitle = "Темы, цвета, иконки, шрифты · скоро",
+            title = stringResource(SettingsSection.APPEARANCE.titleId),
+            subtitle = stringResource(R.string.appearance_hint),
             onClick = { onSelect(SettingsSection.APPEARANCE) }
         )
         SettingsMenuCard(
             icon = Icons.Default.Settings,
-            title = SettingsSection.APP.title,
-            subtitle = "Шторка, расцензуривание, кэш, синхронизация",
+            title = stringResource(SettingsSection.APP.titleId),
+            subtitle = stringResource(R.string.app_hint),
             onClick = { onSelect(SettingsSection.APP) }
         )
         SettingsMenuCard(
             icon = PlayerIcons.Tune,
-            title = SettingsSection.PLAYBACK.title,
-            subtitle = "Эквалайзер, выравнивание, переход, скорость",
+            title = stringResource(SettingsSection.PLAYBACK.titleId),
+            subtitle = stringResource(R.string.playback_hint),
             onClick = { onSelect(SettingsSection.PLAYBACK) }
         )
         SettingsMenuCard(
             icon = PlayerIcons.Download,
-            title = SettingsSection.OFFLINE.title,
+            title = stringResource(SettingsSection.OFFLINE.titleId),
             subtitle = offlineSummary,
             onClick = { onSelect(SettingsSection.OFFLINE) }
         )
         if (diagnosticsUnlocked) {
             SettingsMenuCard(
                 icon = Icons.Default.Build,
-                title = SettingsSection.DIAGNOSTICS.title,
-                subtitle = "Звук, кэши, журнал и проба звука",
+                title = stringResource(SettingsSection.DIAGNOSTICS.titleId),
+                subtitle = stringResource(R.string.diagnostics_hint),
                 onClick = { onSelect(SettingsSection.DIAGNOSTICS) }
             )
         }
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Дуэт · версия ${BuildConfig.VERSION_NAME}",
+            text = stringResource(R.string.duet_version, BuildConfig.VERSION_NAME),
             color = sub.copy(alpha = 0.7f),
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -410,7 +412,7 @@ private fun SettingsSubPage(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Назад к настройкам",
+                    contentDescription = stringResource(R.string.back_settings),
                     tint = Color(0xFFF6F4FC)
                 )
             }
@@ -1704,14 +1706,12 @@ private fun PlaybackSettingsContent(
                 fontSize = 12.sp
             )
             Slider(
-                value = balance,
+                state = controlledSliderState(balance, -6f..6f, 23),
                 onValueChange = { balanceDraft = it },
                 onValueChangeFinished = {
                     balanceDraft?.let(AppSettingsStore::setVkBalanceDb)
                     balanceDraft = null
                 },
-                valueRange = -6f..6f,
-                steps = 23,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1784,14 +1784,12 @@ private fun PlaybackSettingsContent(
                         modifier = Modifier.width(64.dp)
                     )
                     Slider(
-                        value = value,
+                        state = controlledSliderState(value, -10f..10f, 39),
                         onValueChange = { draft = it },
                         onValueChangeFinished = {
                             draft?.let { AppSettingsStore.setEqBandDb(idx, it) }
                             draft = null
                         },
-                        valueRange = -10f..10f,
-                        steps = 39,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
@@ -2375,51 +2373,5 @@ private fun SettingsSectionCard(
             modifier = Modifier.padding(bottom = 10.dp)
         )
         content()
-    }
-}
-
-@Composable
-private fun SettingsPlaceholderCard(
-    icon: ImageVector,
-    heading: String,
-    planned: List<String>
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(panel, RoundedCornerShape(18.dp))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(sky.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = sky, modifier = Modifier.size(22.dp))
-            }
-            Text(
-                text = heading,
-                color = Color(0xFFF6F4FC),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 12.dp)
-            )
-        }
-        Text(
-            text = "Что планируется в этом разделе:",
-            color = sub,
-            fontSize = 13.sp
-        )
-        planned.forEach { line ->
-            Text(
-                text = "•  $line",
-                color = Color(0xFFE6E4F0),
-                fontSize = 14.sp,
-                lineHeight = 20.sp
-            )
-        }
     }
 }

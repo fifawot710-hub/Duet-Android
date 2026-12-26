@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.ui.components.controlledSliderState
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Bundle
 import android.view.WindowManager
@@ -805,13 +806,12 @@ private fun FullPlayerSeekSection(
     Column(Modifier.fillMaxWidth()) {
         val sliderMax = duration.coerceAtLeast(1L).toFloat()
         Slider(
-            value = (dragPos ?: livePos.coerceIn(0L, duration).toFloat()).coerceIn(0f, sliderMax),
+            state = controlledSliderState(dragPos ?: livePos.toFloat(), 0f..sliderMax),
             onValueChange = { dragPos = it },
             onValueChangeFinished = {
                 dragPos?.let { player?.seekTo(it.toLong()) }
                 dragPos = null
             },
-            valueRange = 0f..sliderMax,
             enabled = duration > 0L && seekable
         )
         Row(
