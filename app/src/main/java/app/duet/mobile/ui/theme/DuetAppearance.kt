@@ -71,10 +71,9 @@ private val duetType = Typography().let {
 }
 
 @Composable
-internal fun DuetAppearance(look: Look, content: @Composable () -> Unit) {
-    val c = look.colors(isSystemInDarkTheme())
-    val scheme = remember(c) {
-        val base = if (c == lightDuet) lightColorScheme() else darkColorScheme()
+internal fun DuetAppearance(look: Look, night: Boolean, c: DuetColors, content: @Composable () -> Unit) {
+    val scheme = remember(c, night) {
+        val base = if (!night) lightColorScheme() else darkColorScheme()
         base.copy(
             primary = c.accent, onPrimary = c.onAccent,
             primaryContainer = c.selected, onPrimaryContainer = c.link,

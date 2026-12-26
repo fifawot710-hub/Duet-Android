@@ -26,10 +26,7 @@
     <string name="look_system">System</string>
     <string name="look_light">Light</string>
     <string name="look_dark">Dark</string>
-    <string name="look_preview">Preview · %1$s</string>
-    <string name="look_info">Silent preview. Pick a track to compare colors. Your queue and app theme stay unchanged.</string>
     <string name="customize">Full customization</string>
-    <string name="customize_info">The editor is in development. It will let you adjust colors, fonts and button shapes separately for the player and lyrics.</string>
     <string name="close">Close</string>
     <string name="language">App language</string>
     <string name="language_info">This alpha translates navigation, the settings menu and theme preview. Other screens are still in Russian.</string>
@@ -44,13 +41,11 @@
     <string name="sample_covers">Cover art</string>
     <string name="sample_filter">Search preview</string>
     <string name="sample_empty">No matches</string>
-    <string name="sample_source">%1$s · %2$s</string>
     <string name="source_local">Local</string>
     <string name="source_ya">Yandex</string>
     <string name="source_vk">VK</string>
     <string name="classic">Classic</string>
     <string name="midnight">Midnight</string>
-    <string name="duet_name">Duet</string>
     <string name="language_ru">Русский</string>
     <string name="language_en">English</string>
 </resources>

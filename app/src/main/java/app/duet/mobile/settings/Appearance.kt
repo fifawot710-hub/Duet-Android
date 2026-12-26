@@ -21,6 +21,8 @@ internal enum class Look { SYSTEM, LIGHT, DARK, MIDNIGHT, CLASSIC;
 }
 
 internal data class InterfaceSettings(
+    val design: ThemeDraft = ThemeDraft(),
+    val previous: ThemeDraft? = null,
     val appearance: Appearance = Appearance(),
     val previewLook: Look? = null,
     val language: AppLanguage = AppLanguage.SYSTEM

@@ -355,6 +355,8 @@ internal object AppSettingsStore {
                         eqPreset.bandsDb
                     }
                     _interface.value = InterfaceSettings(
+                        design = ThemeHistory.read(prefs),
+                        previous = ThemeHistory.previous(prefs),
                         appearance = AppearancePrefs.read(prefs),
                         previewLook = AppearancePrefs.preview(prefs),
                         language = AppearancePrefs.language(prefs)
@@ -546,7 +548,9 @@ internal object AppSettingsStore {
         prefs.remove(KEY_LYRICS_KEEP_SCREEN_ON)
     }
 
-    fun setPreview(value: Look) = update { AppearancePrefs.setPreview(it, value) }
+    suspend fun applyDesign(expected: ThemeDraft, next: ThemeDraft) {
+        checkNotNull(dataStore).edit { ThemeHistory.commit(it, expected, next) }
+    }
     fun setLanguage(value: AppLanguage) = update { AppearancePrefs.setLanguage(it, value) }
     fun setAppearance(value: Appearance) = update { AppearancePrefs.write(it, value) }
 

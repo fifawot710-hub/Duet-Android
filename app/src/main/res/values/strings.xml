@@ -26,10 +26,7 @@
     <string name="look_system">Система</string>
     <string name="look_light">Светлая</string>
     <string name="look_dark">Тёмная</string>
-    <string name="look_preview">Предпросмотр · %1$s</string>
-    <string name="look_info">Только образец. Выбирай треки без звука и сравнивай цвета. Очередь и тема приложения не изменятся.</string>
     <string name="customize">Полная кастомизация</string>
-    <string name="customize_info">Редактор ещё в разработке. Здесь можно будет менять цвета, шрифты и форму кнопок отдельно для плеера и текста песен.</string>
     <string name="close">Закрыть</string>
     <string name="language">Язык приложения</string>
     <string name="language_info">В этой альфе переведены навигация, меню настроек и образец оформления. Остальные экраны пока на русском.</string>
@@ -44,13 +41,11 @@
     <string name="sample_covers">Обложки</string>
     <string name="sample_filter">Поиск в образце</string>
     <string name="sample_empty">Нет совпадений</string>
-    <string name="sample_source">%1$s · %2$s</string>
     <string name="source_local">Файл</string>
     <string name="source_ya">Яндекс</string>
     <string name="source_vk">VK</string>
     <string name="classic">Classic</string>
     <string name="midnight">Midnight</string>
-    <string name="duet_name">Duet</string>
     <string name="language_ru">Русский</string>
     <string name="language_en">English</string>
 </resources>

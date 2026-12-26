@@ -1,0 +1,247 @@
+package app.duet.mobile.ui.settings
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.duet.mobile.R
+import app.duet.mobile.settings.*
+import app.duet.mobile.settings.Param.*
+import app.duet.mobile.ui.components.controlledSliderState
+import app.duet.mobile.ui.theme.*
+import kotlinx.coroutines.delay
+
+private val names = listOf(R.string.sample_a, R.string.sample_b, R.string.sample_c)
+private val artists = listOf("Mira Vale", "Northline", "Arco Bay")
+private val lengths = listOf(214,183,257)
+private val sources = listOf(R.string.source_ya, R.string.source_vk, R.string.source_local)
+private val typefaces = listOf(0, R.font.roboto, R.font.robotoflex, R.font.inter, R.font.manrope)
+private val symbols = listOf(R.font.rounded, R.font.outlined, R.font.sharp)
+
+@Composable
+private fun variableFont(id: Int, weight: Int, width: Int? = null, filled: Boolean? = null): FontFamily =
+    remember(id, weight, width, filled) {
+        if (id == 0) FontFamily.SansSerif else {
+            val axes = listOfNotNull(
+                FontVariation.weight(weight),
+                width?.let { FontVariation.width(it.toFloat()) },
+                filled?.let { FontVariation.Setting("FILL", if (it) 1f else 0f) }
+            )
+            FontFamily(Font(id, weight = FontWeight(weight),
+                variationSettings = FontVariation.Settings(*axes.toTypedArray())))
+        }
+    }
+
+@Composable
+private fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean = false): TextStyle {
+    val index = get(font).takeIf { it >= 0 } ?: get(FONT)
+    val weight = get(WEIGHT) + if (bold) 100 else 0
+    val scaled = size * get(SIZE) / 100f
+    return TextStyle(fontFamily = variableFont(typefaces[index], weight, get(WIDTH).takeIf { index == 2 }),
+        fontWeight = FontWeight(weight), fontSize = scaled.sp, lineHeight = (scaled * get(LINE)/100f).sp)
+}
+
+@Composable
+private fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false) {
+    val fill = when (get(FILL)) { 0 -> active; 1 -> true; else -> false }
+    val weight = get(STROKE)
+    val family = variableFont(symbols[get(STYLE)], weight, filled = fill)
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { get(ICON).dp.toSp() }
+    Text(code.toChar().toString(), Modifier.clearAndSetSemantics {}, color = color, fontSize = size,
+        fontFamily = family, fontWeight = FontWeight(weight), lineHeight = size, maxLines = 1)
+}
+
+private fun ThemeDraft.duration(key: Param): Int {
+    if (get(ECONOMY) == 1 || get(key) == 0) return 0
+    return listOf(0, 80, 175, 300)[get(ANIMATION)] * 100 / get(SPEED)
+}
+
+@Composable
+private fun ThemeDraft.Action(label: Int, code: Int, tint: Color, active: Boolean = false,
+                              background: Color = Color.Transparent, perform: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val description = stringResource(label)
+    val time = duration(if (code == 0xe87d) HEART else PRESS)
+    val scale by animateFloatAsState(if (active && time > 0) 1.08f else 1f,
+        if (time == 0) snap() else spring(dampingRatio = 1f - get(BOUNCE)*.007f,
+            stiffness = 110000f / time), label = "button")
+    IconButton(onClick = {
+        perform()
+        if (get(HAPTIC) == 1) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }, modifier = Modifier.size(48.dp).semantics {
+        contentDescription = description
+        if (code == 0xe87d || code == 0xe5d2 || code == 0xe405) selected = active
+    }
+        .background(background, RoundedCornerShape(radius(BUTTON).dp))) {
+        Box(Modifier.scale(scale)) { Symbol(code, tint, active) }
+    }
+}
+
+private fun Modifier.sampleBox(d: ThemeDraft, radiusKey: Param, color: Color, outline: Color): Modifier = with(d) {
+    val shape = RoundedCornerShape(radius(radiusKey).dp)
+    val depth = if (get(ECONOMY) == 1) 0 else get(SHADOW)
+    val box = this@sampleBox.fillMaxWidth().shadow(depth.dp, shape).clip(shape).background(color)
+    if (get(BORDER) == 0) box else box.border(get(BORDER).dp, outline, shape)
+}
+
+@Composable
+internal fun DesignSample(d: ThemeDraft, compact: Boolean = false) {
+    val night = d.isNight()
+    val wallpaper = wallpaperSeed()
+    val palette = remember(d, night, wallpaper) {
+        val p = d.palette(night, wallpaper)
+        if (p.conflicts.isEmpty()) p else d.copy(light = emptyMap(), dark = emptyMap()).palette(night, wallpaper)
+    }
+    DuetAppearance(d.preset, night, palette.colors) { d.SampleBody(palette, compact) }
+}
+
+@Composable
+private fun ThemeDraft.SampleBody(p: EditorPalette, compact: Boolean) {
+    val c = p.colors
+    var index by rememberSaveable { mutableIntStateOf(0) }
+    var seconds by rememberSaveable { mutableIntStateOf(68) }
+    var playing by rememberSaveable { mutableStateOf(false) }
+    var liked by rememberSaveable { mutableIntStateOf(1) }
+    var menu by remember { mutableStateOf(false) }
+    var covers by rememberSaveable { mutableStateOf(true) }
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var full by rememberSaveable { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val gap = get(GAP).dp
+    val pad = get(PADDING).dp
+    fun select(i: Int) { if (index != i) { index = i; seconds = 0 } }
+    LaunchedEffect(playing,index) {
+        while (playing) { delay(1000); seconds = (seconds+1) % lengths[index] }
+    }
+    val isFull = full && !compact
+    val hint = stringResource(if (isFull) R.string.sample_reduce else R.string.sample_expand)
+    val small = sampleType(12)
+    val title = sampleType(get(TITLE),TITLEFONT,true)
+    val byline = sampleType(get(ARTIST),ARTISTFONT)
+    val mark = 1 shl index
+    val heart = liked and mark != 0
+    val artSize = if (isFull) 146.dp else 42.dp
+    val artShape = RoundedCornerShape(radius(COVER).dp)
+    val marquee = if (get(SCROLL) == 1 && duration(LIST) > 0 &&
+        android.animation.ValueAnimator.areAnimatorsEnabled())
+        Modifier.basicMarquee(initialDelayMillis = get(DELAY), velocity = get(VELOCITY).dp)
+        else Modifier
+    Surface(color = c.background, contentColor = c.text, shape = MaterialTheme.shapes.large) {
+        Column(Modifier.fillMaxWidth().padding(if (compact) 6.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(gap)) {
+            if (!compact) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(if (isFull) R.string.sample_to_list else R.string.sample_switch),
+                        Modifier.weight(1f).clip(rounded).clickable { full = !full }.heightIn(min = 48.dp)
+                            .padding(10.dp), style = sampleType(14, bold = true), color = c.link)
+                    Box {
+                        Action(R.string.sample_options,0xe5d4,c.link) { menu = true }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                            containerColor = p[PaintRole.MENU]) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.sample_covers), color = c.text) },
+                                trailingIcon = { Switch(checked = covers, onCheckedChange = null) },
+                                onClick = { covers = !covers; menu = false })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.sample_filter), color = c.text) },
+                                onClick = { full = false; filter = ""; menu = false })
+                        }
+                    }
+                }
+                if (!isFull && filter != null) OutlinedTextField(
+                    value = filter.orEmpty(), onValueChange = { filter = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.sample_filter)) },
+                    trailingIcon = { Action(R.string.close,0xe5cd,c.link) { filter = null } })
+                AnimatedVisibility(!isFull, enter = fadeIn(tween(duration(LIST))),
+                    exit = fadeOut(tween(duration(TRANSITION)))) {
+                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                        val query = filter.orEmpty().trim()
+                        var found = false
+                        names.forEachIndexed { i, id ->
+                            val name = stringResource(id)
+                            if (!name.contains(query,true) && !artists[i].contains(query,true)) return@forEachIndexed
+                            found = true
+                            val current = i == index
+                            Row(Modifier.sampleBox(this@SampleBody, CARD, if (current) c.selected else c.surface, c.muted)
+                                .selectable(current, role = Role.RadioButton) { select(i) }
+                                .heightIn(min = 48.dp).padding(pad),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                if (covers) Artwork(i, Modifier.size(42.dp).clip(artShape))
+                                Column(Modifier.weight(1f)) {
+                                    Text(name, marquee, style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(artists[i], style = byline)
+                                    Text(stringResource(sources[i]), style = small,
+                                        color = listOf(c.yandex,c.vk,c.local)[i])
+                                }
+                                if (current) Symbol(0xe5ca,c.link,true)
+                                else Text(stringResource(R.string.sample_time,lengths[i]/60,lengths[i]%60),style = small,color = c.muted)
+                            }
+                        }
+                        if (!found) Text(stringResource(R.string.sample_empty), color = c.muted)
+                    }
+                }
+            }
+            Column(Modifier.sampleBox(this@SampleBody, MINI,c.raised,c.muted).animateContentSize(tween(duration(EXPAND))).padding(pad),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (isFull && covers) Crossfade(index,animationSpec = tween(duration(ART)),label = "cover") {
+                    Artwork(it, Modifier.size(artSize).clip(artShape))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).then(if (compact) Modifier else Modifier
+                        .clickable(onClickLabel = hint) { full = !full }.heightIn(min = 48.dp))) {
+                        Text(stringResource(names[index]), marquee, style = if (isFull) sampleType(get(HEADING),TITLEFONT,true) else title,
+                            maxLines = if (isFull) 2 else 1, overflow = TextOverflow.Ellipsis)
+                        Text(artists[index], style = byline, color = c.muted, maxLines = 1)
+                    }
+                    Action(if (heart) R.string.sample_unlike else R.string.sample_like,0xe87d,
+                        if (heart) p[PaintRole.LIKE] else p[PaintRole.IDLE], heart) { liked = liked xor mark }
+                    if (!isFull) PlayButton(playing, c) { playing = !playing }
+                }
+                if (isFull) Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    Action(R.string.sample_previous,0xe045,c.link) { select((index+2)%3) }
+                    PlayButton(playing, c) { playing = !playing }
+                    Action(R.string.sample_next,0xe044,c.link) { select((index+1)%3) }
+                }
+                val desc = stringResource(R.string.sample_progress)
+                val time = stringResource(R.string.sample_time,seconds/60,seconds%60)
+                Slider(state = controlledSliderState(seconds.toFloat(),0f..lengths[index].toFloat()),
+                    onValueChange = { seconds = it.toInt() },
+                    onValueChangeFinished = { if (get(SEEK) == 1) haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    colors = SliderDefaults.colors(thumbColor = p[PaintRole.TRACK], activeTrackColor = p[PaintRole.TRACK],
+                        inactiveTrackColor = c.muted.copy(alpha = .45f)),
+                    modifier = Modifier.semantics { contentDescription = desc; stateDescription = time })
+                if (!compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(time, style = small, color = c.muted)
+                    Text(stringResource(R.string.sample_time,lengths[index]/60,lengths[index]%60),style = small,color = c.muted)
+                }
+            }
+            if (!compact) Row(Modifier.sampleBox(this@SampleBody, BAR,p[PaintRole.NAV],c.muted), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Action(R.string.sample_library,0xe5d2,if (!full) c.link else p[PaintRole.IDLE],!full) { full = false }
+                Action(R.string.sample_player,0xe405,if (full) c.link else p[PaintRole.IDLE],full) { full = true }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeDraft.PlayButton(playing: Boolean, c: DuetColors, click: () -> Unit) {
+    Action(if (playing) R.string.sample_pause else R.string.sample_play,
+        if (playing) 0xe034 else 0xe037, c.onAccent, playing, c.accent, click)
+}
