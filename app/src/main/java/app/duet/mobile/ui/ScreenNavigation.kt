@@ -1,6 +1,11 @@
 package app.duet.mobile.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,16 +41,27 @@ internal fun ScreenNavigation(tab: Int, section: Int, select: (Int) -> Unit) {
     BoxWithConstraints(decoration.fillMaxWidth()) {
         val width = maxOf(maxWidth, (ids.size * if (mode == 2) 52 else 68).dp)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            NavigationBar(Modifier.width(width), containerColor = if (style == 2) paper else
-                LocalPaint.current?.get(PaintRole.NAV) ?: panel, windowInsets = WindowInsets(0)) {
+            val colors = LocalDuetColors.current
+            val height = screens[ScreenOpt.BAR_HEIGHT].dp
+            Row(Modifier.width(width).selectableGroup()
+                .background(if (style == 2) paper else LocalPaint.current?.get(PaintRole.NAV) ?: panel)
+                .height(IntrinsicSize.Min)) {
                 ids.forEach { id ->
-                    NavigationBarItem(selected = current == id, onClick = { select(id) },
-                        icon = { Icon(icons[id], if (mode == 2 || (mode == 1 && current != id)) labels[id] else null) },
-                        label = if (mode != 2) {{ Text(labels[id], maxLines = 1) }} else null,
-                        alwaysShowLabel = mode == 0,
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = LocalDuetColors.current.selected,
-                            selectedIconColor = sky, selectedTextColor = ink, unselectedTextColor = sub,
-                            unselectedIconColor = LocalPaint.current?.get(PaintRole.IDLE) ?: sub))
+                    val selected = current == id
+                    val showLabel = mode == 0 || mode == 1 && selected
+                    Column(Modifier.weight(1f).heightIn(min = height).fillMaxHeight()
+                        .selectable(selected, role = Role.Tab) { select(id) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Box(Modifier.size(54.dp, 30.dp)
+                            .background(if (selected) colors.selected else androidx.compose.ui.graphics.Color.Transparent,
+                                RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                            Icon(icons[id], if (showLabel) null else labels[id],
+                                tint = if (selected) sky else LocalPaint.current?.get(PaintRole.IDLE) ?: sub)
+                        }
+                        if (showLabel) Text(labels[id], maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium, color = if (selected) ink else sub)
+                    }
                 }
             }
         }

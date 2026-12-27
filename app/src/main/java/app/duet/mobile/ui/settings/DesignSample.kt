@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -117,7 +118,9 @@ private fun Modifier.sampleBox(d: ThemeDraft, radiusKey: Param, color: Color, ou
 internal fun DesignSample(d: ThemeDraft, section: Int = -1) {
     val night = d.isNight()
     val wallpaper = wallpaperSeed()
-    val palette = remember(d, night, wallpaper) {
+    // Font, shape and motion drags do not change the color calculations.
+    val palette = remember(d.preset, night, wallpaper, d.light, d.dark, d[MODE], d[SEED],
+        d[WALL], d[WARMTH], d[SATURATION], d[CONTRAST], d[OPACITY]) {
         val p = d.palette(night, wallpaper)
         if (p.conflicts.isEmpty()) p else d.copy(light = emptyMap(), dark = emptyMap()).palette(night, wallpaper)
     }
@@ -153,6 +156,7 @@ private fun ThemeDraft.FontSample(c: DuetColors) {
     Text(stringResource(R.string.font_sample_long), marquee, maxLines = 1,
         style = sampleType(get(TITLE), TITLEFONT, true), overflow = TextOverflow.Ellipsis)
     Text(artists.first(), color = c.muted, style = sampleType(get(ARTIST), ARTISTFONT), maxLines = 1)
+    Text(stringResource(R.string.sc_two_lines), style = sampleType(16))
     if (get(SCROLL) == 1 && marquee == Modifier) {
         Text(stringResource(R.string.sample_motion_off), color = c.muted)
     }
@@ -185,6 +189,7 @@ internal fun ThemeDraft.SymbolSample(c: DuetColors) {
 @Composable
 private fun ThemeDraft.MotionSample(c: DuetColors) {
     var replay by remember { mutableIntStateOf(0) }
+    var liked by remember { mutableStateOf(false) }
     val time = duration(PRESS)
     val bounce = get(BOUNCE)
     val progress = remember { Animatable(0f) }
@@ -212,7 +217,23 @@ private fun ThemeDraft.MotionSample(c: DuetColors) {
                 contentAlignment = Alignment.Center) { Symbol(0xe037, c.onAccent, true) }
         }
     }
-    if (!enabled) Text(stringResource(R.string.sample_motion_off), color = c.muted)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Action(if (liked) R.string.sample_unlike else R.string.sample_like,0xe87d,
+            if (liked) c.link else c.muted, liked) { liked = !liked }
+        Crossfade(replay % 3, animationSpec = tween(duration(ART)), label = "demo art") {
+            Artwork(it, Modifier.size(40.dp).clip(RoundedCornerShape(radius(COVER).dp)))
+        }
+        key(replay) {
+            val reveal = remember { Animatable(0f) }
+            val listTime = duration(LIST)
+            LaunchedEffect(listTime) { reveal.animateTo(1f, tween(listTime)) }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = reveal.value },
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                repeat(3) { Box(Modifier.fillMaxWidth(1f - it * .14f).height(5.dp).background(c.link)) }
+            }
+        }
+    }
+    if (!enabled) Text(stringResource(R.string.sc_press_off), color = c.muted)
 }
 
 @Composable

@@ -5,7 +5,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
-import app.duet.mobile.ui.components.controlledSliderState
+import kotlin.math.roundToInt
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.duet.mobile.R
 import app.duet.mobile.settings.*
 import app.duet.mobile.ui.theme.*
-import kotlin.math.roundToInt
+
+internal const val progressAliases = "шкала времени перемотка песни ползунок трека полоса прогресса timeline progress seek bar slider"
 
 internal fun settingsMatch(query: String, vararg labels: String): Boolean {
     val text = labels.joinToString(" ").lowercase().replace('ё','е')
@@ -36,7 +37,8 @@ internal fun ScreenEditor(
     global: ((SettingsSection,String) -> Unit)? = null,
     diagnostics: Boolean = false,
     results: MutableState<String>? = null,
-    reopen: MutableState<Boolean>? = null
+    reopen: MutableState<Boolean>? = null,
+    searchOnly: Boolean = false
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val localQuery = rememberSaveable { mutableStateOf("") }
@@ -47,9 +49,13 @@ internal fun ScreenEditor(
     var page by rememberSaveable { mutableIntStateOf(-1) }
     var focus by rememberSaveable { mutableStateOf("") }
     var advanced by rememberSaveable { mutableStateOf<String?>(null) }
-    val heading = stringResource(if (global == null) R.string.sc_sections else R.string.sc_find)
+    val heading = stringResource(when {
+        searchOnly -> R.string.sc_search_design
+        global != null -> R.string.sc_find
+        else -> R.string.sc_sections
+    })
     OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Icon(Icons.Default.Search, null)
+        Icon(if (searchOnly || global != null) Icons.Default.Search else app.duet.mobile.ui.player.PlayerIcons.Tune, null)
         Spacer(Modifier.width(10.dp))
         Text(heading)
     }
@@ -67,98 +73,156 @@ internal fun ScreenEditor(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.back_editor)) }
-                    Text(groups.getOrNull(page) ?: heading, style = MaterialTheme.typography.titleLarge)
+                    Text(groups.getOrNull(page) ?: heading, style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f))
                 }
-                if (page < 0) OutlinedTextField(query, { query = it }, singleLine = true,
+                val target = remember(page,focus) { mutableStateOf(ScreenOpt.entries.find { it.name == focus }) }
+                var showPreview by rememberSaveable { mutableStateOf(false) }
+                val slide = remember(page) { mutableStateOf<Pair<ScreenOpt,Int>?>(null) }
+                if (page >= 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val previewLabel = stringResource(R.string.sc_preview)
+                        Column(Modifier.weight(1f)) {
+                            Text(previewLabel)
+                            Text(stringResource(R.string.sc_instant), color = sub, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(showPreview, { showPreview = it }, Modifier.semantics { contentDescription = previewLabel })
+                    }
+                    if (showPreview) ScreenPreview(page,slide,target)
+                }
+                if (page < 0 && (searchOnly || global != null)) OutlinedTextField(query, { query = it }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = rounded,
-                    label = { Text(stringResource(R.string.sc_find)) },
+                    label = { Text(heading) },
                     trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
                         Icon(Icons.Default.Close, stringResource(R.string.close)) } })
-                key(page) {
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (page >= 0) {
-                            val control = when(page) { 1 -> ControlSet.TABS; 2 -> ControlSet.MINI; 6 -> ControlSet.TOOLS; else -> null }
-                            if (page == 6) {
-                                Text(stringResource(R.string.playback),style = MaterialTheme.typography.titleMedium)
-                                OrderEditor(ControlSet.TRANSPORT)
-                                Text(stringResource(R.string.sc_more),style = MaterialTheme.typography.titleMedium)
-                            }
-                            if (control != null && focus.isEmpty()) OrderEditor(control)
-                            ScreenOpt.entries.filter { it.group == page }.sortedBy { it.name != focus }.forEach { o ->
-                                Column(Modifier.fillMaxWidth().background(if (o.name == focus) LocalDuetColors.current.selected else panel, rounded)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)) { ScreenValue(o) }
-                            }
-                            if (control != null && focus.isNotEmpty()) OrderEditor(control)
-                            if (page == 3 && screens.frozen != null) OutlinedButton(onClick = { AppSettingsStore.freeze(null) }) {
-                                Text(stringResource(R.string.sc_auto))
-                            }
-                            OutlinedButton(onClick = { AppSettingsStore.resetScreen(page) }) { Text(stringResource(R.string.sc_reset)) }
-                        } else {
-                            var found = false
-                            groups.forEachIndexed { index, title ->
-                                val names = when(index) { 1 -> R.string.sc_tabs; 2 -> R.string.sc_small; 6 -> R.string.sc_tools; else -> null }
-                                if (settingsMatch(query, title, otherGroups[index],
-                                        names?.let { stringResource(it) + " " + other.getString(it) }.orEmpty(),
-                                        if (index == 1) stringResource(R.string.sc_start) + " " + other.getString(R.string.sc_start) else "",
-                                        if (index == 6) stringResource(R.string.sc_transport) + " " + other.getString(R.string.sc_transport) else "")) {
-                                    ResultRow(title) { page = index }
-                                    found = true
+                CompositionLocalProvider(LocalScreenSlide provides slide, LocalSampleTarget provides target) {
+                    key(page) {
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (page >= 0) {
+                                val hint = when (page) {
+                                    2 -> R.string.sc_mini_hint
+                                    3 -> if (screens.frozen != null) R.string.sc_frozen else R.string.sc_lock_hint
+                                    5 -> R.string.sc_wave_hint
+                                    6 -> R.string.sc_tools_hint
+                                    7 -> R.string.sc_sync_hint
+                                    else -> null
                                 }
-                            }
-                            if (query.isNotBlank()) {
-                                ScreenOpt.entries.forEach { o ->
-                                    val label = stringResource(o.label)
-                                    if (settingsMatch(query,label,other.getString(o.label),o.name,
-                                            o.choices.takeIf { it != 0 }?.let { stringResource(it) + " " + other.getString(it) }.orEmpty())) {
-                                        ResultRow(label + " · " + groups[o.group]) { focus = o.name; page = o.group }
+                                if (hint != null) Text(stringResource(hint), color = sub)
+                                val control = when(page) { 1 -> ControlSet.TABS; 2 -> ControlSet.MINI; 6 -> ControlSet.TOOLS; else -> null }
+                                if (page == 6 && focus.isEmpty()) {
+                                    Text(stringResource(R.string.playback),style = MaterialTheme.typography.titleMedium)
+                                    OrderEditor(ControlSet.TRANSPORT)
+                                    Text(stringResource(R.string.sc_quick_row),style = MaterialTheme.typography.titleMedium)
+                                }
+                                if (control != null && focus.isEmpty()) OrderEditor(control)
+                                ScreenOpt.entries.filter { it.group == page }.sortedBy { it.name != focus }.forEach { o ->
+                                    Column(Modifier.fillMaxWidth().background(if (o.name == focus) LocalDuetColors.current.selected else panel, rounded)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                        key(o) { ScreenValue(o) }
+                                    }
+                                }
+                                if (control != null && focus.isNotEmpty()) {
+                                    if (page == 6) {
+                                        Text(stringResource(R.string.playback),style = MaterialTheme.typography.titleMedium)
+                                        OrderEditor(ControlSet.TRANSPORT)
+                                        Text(stringResource(R.string.sc_quick_row),style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    OrderEditor(control)
+                                }
+                                if (page == 3 && screens.frozen != null) OutlinedButton(onClick = { AppSettingsStore.freeze(null) }) {
+                                    Text(stringResource(R.string.sc_auto))
+                                }
+                                OutlinedButton(onClick = { AppSettingsStore.resetScreen(page) }) { Text(stringResource(R.string.sc_reset)) }
+                            } else {
+                                var found = false
+                                groups.forEachIndexed { index, title ->
+                                    val names = when(index) { 1 -> R.string.sc_tabs; 2 -> R.string.sc_small; 6 -> R.string.sc_tools; else -> null }
+                                    if (settingsMatch(query, title, otherGroups[index],
+                                            if (index == 5) progressAliases else "",
+                                            names?.let { stringResource(it) + " " + other.getString(it) }.orEmpty(),
+                                            if (index == 1) stringResource(R.string.sc_start) + " " + other.getString(R.string.sc_start) else "",
+                                            if (index == 6) stringResource(R.string.sc_transport) + " " + other.getString(R.string.sc_transport) else "")) {
+                                        ResultRow(title) { page = index }
                                         found = true
                                     }
                                 }
-                                Param.entries.forEach { p ->
-                                    val label = stringResource(p.label)
-                                    val group = stringResource(sections[p.group])
-                                    if (settingsMatch(query,label,other.getString(p.label),group,other.getString(sections[p.group]),p.name)) {
-                                        ResultRow(label + " · " + group) { advanced = p.name }
-                                        found = true
-                                    }
-                                }
-                                if (global != null) SettingsSection.entries.forEach { entry ->
-                                    if (entry == SettingsSection.DIAGNOSTICS && !diagnostics) return@forEach
-                                    val label = stringResource(entry.titleId)
-                                    val synonyms = when(entry) {
-                                        SettingsSection.ACCOUNTS -> "вход яндекс vk yandex login"
-                                        SettingsSection.OFFLINE -> "загрузки файлы папки offline downloads files"
-                                        SettingsSection.APPEARANCE -> "тема язык дизайн language theme"
-                                        else -> entry.name
-                                    }
-                                    for (card in settingCards.filter { it.section == entry }) {
-                                        if (settingsMatch(query,card.title,card.aliases)) {
-                                            val english = androidx.compose.ui.platform.LocalResources.current.configuration.locales[0].language == "en"
-                                            ResultRow(label + " · " + if (english) card.aliases.substringBefore('|') else card.title) {
-                                                global(entry,card.title)
-                                            }
+                                if (query.isNotBlank()) {
+                                    ScreenOpt.entries.forEach { o ->
+                                        val label = stringResource(o.label)
+                                        if (settingsMatch(query,label,other.getString(o.label),o.name,
+                                                when (o) {
+                                                    ScreenOpt.THEME -> "тема плеера player theme"
+                                                    ScreenOpt.LYRICS -> "тема текста lyrics theme"
+                                                    ScreenOpt.THICK -> "толщина линии шкалы progress thickness"
+                                                    ScreenOpt.LINE -> "шкала времени полоса прогресса вид линии волна wave timeline"
+                                                    ScreenOpt.KNOB -> "ползунок песни бегунок thumb slider"
+                                                    ScreenOpt.BUFFER -> "буферизация буфер buffer"
+                                                    ScreenOpt.FAST -> "крутилка ползунок прокрутка scroll slider"
+                                                    ScreenOpt.BAR_HEIGHT -> "высота нижней панели навигации bottom navigation height"
+                                                    else -> ""
+                                                },
+                                                o.choices.takeIf { it != 0 }?.let { stringResource(it) + " " + other.getString(it) }.orEmpty())) {
+                                            ResultRow(label + " · " + groups[o.group]) { focus = o.name; page = o.group }
                                             found = true
                                         }
                                     }
-                                    if (settingsMatch(query,label,other.getString(entry.titleId),synonyms)) {
-                                        ResultRow(label) { open = false; global(entry,"") }
-                                        found = true
+                                    PaintRole.entries.forEach { role ->
+                                        val label = stringResource(role.label)
+                                        if (settingsMatch(query,label,other.getString(role.label),"цвет color",
+                                                if (role == PaintRole.TRACK) "прогресса progress" else "")) {
+                                            ResultRow(label + " · " + stringResource(R.string.custom_roles)) { advanced = "role:" + role.name }
+                                            found = true
+                                        }
+                                    }
+                                    Param.entries.forEach { p ->
+                                        val label = stringResource(p.label)
+                                        val group = stringResource(sections[p.group])
+                                        if (settingsMatch(query,label,other.getString(p.label),group,other.getString(sections[p.group]),p.name,
+                                                when (p) {
+                                                    Param.HEADING -> "заголовок плеера"
+                                                    Param.SCROLL -> "бегущая строка marquee"
+                                                    Param.GAP -> "интервалы"
+                                                    else -> ""
+                                                })) {
+                                            ResultRow(label + " · " + group) { advanced = p.name }
+                                            found = true
+                                        }
+                                    }
+                                    if (global != null) SettingsSection.entries.forEach { entry ->
+                                        if (entry == SettingsSection.DIAGNOSTICS && !diagnostics) return@forEach
+                                        val label = stringResource(entry.titleId)
+                                        val synonyms = when(entry) {
+                                            SettingsSection.ACCOUNTS -> "вход яндекс vk yandex login"
+                                            SettingsSection.OFFLINE -> "загрузки файлы папки offline downloads files"
+                                            SettingsSection.APPEARANCE -> "тема язык дизайн language theme"
+                                            else -> entry.name
+                                        }
+                                        for (card in settingCards.filter { it.section == entry }) {
+                                            if (settingsMatch(query,card.title,card.aliases)) {
+                                                val english = androidx.compose.ui.platform.LocalResources.current.configuration.locales[0].language == "en"
+                                                ResultRow(label + " · " + if (english) card.aliases.substringBefore('|') else card.title) {
+                                                    global(entry,card.title)
+                                                }
+                                                found = true
+                                            }
+                                        }
+                                        if (settingsMatch(query,label,other.getString(entry.titleId),synonyms)) {
+                                            ResultRow(label) { open = false; global(entry,"") }
+                                            found = true
+                                        }
                                     }
                                 }
+                                if (!found) Text(stringResource(R.string.sc_empty))
                             }
-                            if (!found) Text(stringResource(R.string.sc_empty))
                         }
                     }
                 }
             }
         }
         advanced?.let { name ->
-            CompositionLocalProvider(LocalDesign provides ThemeDraft(Look.CLASSIC), LocalDuetColors provides classic) {
-                DuetAppearance(Look.CLASSIC,true,classic) {
-                    DesignEditor(ui.design.encode(),ui.design,Param.valueOf(name)) { advanced = null }
-                }
-            }
+            val role = if (name.startsWith("role:")) PaintRole.valueOf(name.substringAfter(':')) else null
+            DesignEditor(ui.design.encode(),ui.design,if (role == null) Param.valueOf(name) else Param.MODE,role) { advanced = null }
         }
     }
 }
@@ -173,8 +237,20 @@ private fun ResultRow(text: String, click: () -> Unit) {
 @Composable
 private fun ScreenValue(o: ScreenOpt) {
     val name = stringResource(o.label)
+    val reason = screens.blocked(o,design)
+    if (reason != null) {
+        Text(name)
+        Text(stringResource(reason), style = MaterialTheme.typography.bodySmall, color = sub)
+        return
+    }
     val value = screens[o]
-    fun set(v: Int) = AppSettingsStore.screen(o,v)
+    val target = LocalSampleTarget.current
+    fun set(v: Int) {
+        target?.value = o
+        AppSettingsStore.screen(o,v)
+    }
+    if (o == ScreenOpt.SOURCE && screens[ScreenOpt.ART] == 0)
+        Text(stringResource(R.string.sc_badge_hint), color = sub, style = MaterialTheme.typography.bodySmall)
     if (o == ScreenOpt.BACKDROP) {
         var open by rememberSaveable { mutableStateOf(false) }
         ColorRow(name, value, { open = true }, { set(o.default) })
@@ -186,7 +262,21 @@ private fun ScreenValue(o: ScreenOpt) {
     } else if (o.choices != 0) {
         Text(name)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            stringResource(o.choices).split(',').forEachIndexed { id, label ->
+            val choices = stringResource(o.choices).split(',')
+            val inherited = when (o) {
+                ScreenOpt.RIGHT, ScreenOpt.LEFTROW, ScreenOpt.BACK, ScreenOpt.NEXT -> {
+                    val app by AppSettingsStore.state.collectAsStateWithLifecycle()
+                    when (o) {
+                        ScreenOpt.RIGHT -> if (app.swipeListRightPlayNext) 2 else 1
+                        ScreenOpt.LEFTROW -> if (app.swipeListLeftAddEnd) 3 else 1
+                        ScreenOpt.BACK -> if (app.swipeCoverPrev) 2 else 1
+                        else -> if (app.swipeCoverNext) 3 else 1
+                    }
+                }
+                else -> null
+            }
+            choices.forEachIndexed { id, item ->
+                val label = if (id == 0 && inherited != null) "$item: " + choices[inherited] else item
                 FilterChip(value == id, { set(id) }, label = { Text(label) })
             }
         }
@@ -196,11 +286,30 @@ private fun ScreenValue(o: ScreenOpt) {
             Switch(value == 1, { set(if (it) 1 else 0) }, Modifier.semantics { contentDescription = name })
         }
     } else {
-        var temp by remember { mutableStateOf<Float?>(null) }
-        Text(name + " · " + (temp?.roundToInt() ?: value))
-        Slider(state = controlledSliderState(temp ?: value.toFloat(),o.min.toFloat()..o.max.toFloat()), onValueChange = { temp = it },
-            onValueChangeFinished = { temp?.let { set(it.roundToInt()) }; temp = null },
-            modifier = Modifier.semantics { contentDescription = name })
+        // The serialized DataStore writer can take several frames to confirm the new value.
+        var pending by remember(o) { mutableStateOf<Int?>(null) }
+        val slide = LocalScreenSlide.current
+        LaunchedEffect(pending, value) {
+            if (pending != null) {
+                if (pending != value) kotlinx.coroutines.delay(3000) // also recover from failed writes
+                if (slide != null && slide.value == (o to pending)) slide.value = null
+                pending = null
+            }
+        }
+        DisposableEffect(o) {
+            onDispose { if (slide?.value?.first == o) slide.value = null }
+        }
+        ValueRow(name, pending ?: value, o.min..o.max, preview = { n ->
+            if (n != null) {
+                target?.value = o
+                slide?.value = o to n
+            }
+            else if (pending == null) slide?.value = null
+        }) { v ->
+            pending = v
+            set(v)
+        }
+
     }
 }
 

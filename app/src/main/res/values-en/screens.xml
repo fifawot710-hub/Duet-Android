@@ -17,10 +17,10 @@
     <string name="sc_art" formatted="false">Track covers</string>
     <string name="sc_source" formatted="false">Source</string>
     <string name="sc_source_items" formatted="false">Badge,Text,Hidden</string>
-    <string name="sc_numbers" formatted="false">Track number</string>
+    <string name="sc_numbers" formatted="false">Track numbers in favorites</string>
     <string name="sc_select" formatted="false">Playing track</string>
     <string name="sc_select_items" formatted="false">Fill,Outline,Color only</string>
-    <string name="sc_fast" formatted="false">Fast scroll</string>
+    <string name="sc_fast" formatted="false">Fast scrolling · 100+ tracks</string>
     <string name="sc_pin" formatted="false">Pin search</string>
     <string name="sc_grid" formatted="false">Playlist grid</string>
     <string name="sc_label" formatted="false">Tab labels</string>
@@ -34,7 +34,7 @@
     <string name="sc_seek_items" formatted="false">Off,Line,Seek</string>
     <string name="sc_layout" formatted="false">Player layout</string>
     <string name="sc_layout_items" formatted="false">Standard,Compact,Immersive,Vinyl,Minimal,Lyrics</string>
-    <string name="sc_theme" formatted="false">Player theme</string>
+    <string name="sc_theme" formatted="false">Player and mini player colors</string>
     <string name="sc_theme_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
     <string name="sc_dynamic" formatted="false">Cover palette</string>
     <string name="sc_dynamic_items" formatted="false">Off,Player,Everywhere</string>
@@ -52,15 +52,15 @@
     <string name="sc_dim" formatted="false">Dimming</string>
     <string name="sc_sat" formatted="false">Saturation</string>
     <string name="sc_alpha" formatted="false">Backdrop opacity</string>
-    <string name="sc_thick" formatted="false">Track thickness</string>
-    <string name="sc_knob" formatted="false">Thumb</string>
-    <string name="sc_wave" formatted="false">Decorative wave height</string>
+    <string name="sc_thick" formatted="false">Line thickness, dp</string>
+    <string name="sc_knob" formatted="false">Thumb size, dp</string>
+    <string name="sc_wave" formatted="false">Wave amplitude, dp</string>
     <string name="sc_rate" formatted="false">Wave speed</string>
-    <string name="sc_buffer" formatted="false">Buffer</string>
+    <string name="sc_buffer" formatted="false">Show buffered portion</string>
     <string name="sc_left" formatted="false">Remaining time</string>
     <string name="sc_actions" formatted="false">Action style</string>
     <string name="sc_actions_items" formatted="false">Plain,Circles,Tiles</string>
-    <string name="sc_button" formatted="false">Action icon size</string>
+    <string name="sc_button" formatted="false">Quick action icon size</string>
     <string name="sc_double" formatted="false">Double tap cover</string>
     <string name="sc_double_items" formatted="false">Off,Like,Queue,Lyrics</string>
     <string name="sc_hold" formatted="false">Hold cover</string>
@@ -69,14 +69,14 @@
     <string name="sc_right_items" formatted="false">App default,Off,Next,Last</string>
     <string name="sc_leftrow" formatted="false">Swipe row left</string>
     <string name="sc_leftrow_items" formatted="false">App default,Off,Next,Last</string>
-    <string name="sc_lyrics" formatted="false">Lyrics theme</string>
+    <string name="sc_lyrics" formatted="false">Lyrics color scheme</string>
     <string name="sc_lyrics_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
     <string name="sc_text" formatted="false">Lyrics size</string>
     <string name="sc_space" formatted="false">Line gap</string>
     <string name="sc_align" formatted="false">Alignment</string>
     <string name="sc_align_items" formatted="false">Start,Center,End</string>
     <string name="sc_fade" formatted="false">Highlight current line</string>
-    <string name="sc_groups" formatted="false">Library and search,Navigation,Mini player,Player and palette,Art and backdrop,Timeline,Actions and gestures,Lyrics</string>
+    <string name="sc_groups" formatted="false">Library and search,Navigation,Mini player,Player and palette,Art and backdrop,Progress bar,Actions and gestures,Lyrics</string>
     <string name="sc_tight" formatted="false">Custom density · padding</string>
     <string name="sc_time" formatted="false">Duration</string>
     <string name="sc_playing" formatted="false">Playing indicator</string>
@@ -94,15 +94,69 @@
     <string name="sc_anim" formatted="false">Line highlight animation</string>
     <string name="sc_glowcolor" formatted="false">Glow color</string>
     <string name="sc_glowcolor_items" formatted="false">Accent,Yandex,VK,Local</string>
-    <string name="sc_cap" formatted="false">Track shape</string>
+    <string name="sc_cap" formatted="false">Line ends</string>
     <string name="sc_cap_items" formatted="false">Round,Flat</string>
     <string name="sc_knobtype" formatted="false">Slider thumb shape</string>
     <string name="sc_knobtype_items" formatted="false">Circle,Line,Square</string>
     <string name="sc_transport" formatted="false">Shuffle,Previous,Play,Next,Repeat</string>
     <string name="sc_move" formatted="false">Hold and drag</string>
     <string name="sc_quick" formatted="false">Colors, fonts, icons and screens</string>
+    <string name="sc_quick_row" formatted="false">Quick actions · show in row</string>
     <string name="sc_backdrop" formatted="false">Custom player background color</string>
     <string name="sc_header_up" formatted="false">Swipe up on header</string>
     <string name="sc_header_down" formatted="false">Swipe down on header</string>
     <string name="sc_header_items" formatted="false">Off,Collapse,Queue,Lyrics</string>
+    <string name="sc_bar_height" formatted="false">Minimum bar height, dp</string>
+    <string name="sc_search_design" formatted="false">Search appearance</string>
+    <string name="sc_applied_accent">Actual accent: #%1$s. Adjusted for readability when needed.</string>
+    <string name="sc_background" formatted="false">Background color</string>
+    <string name="sc_accent" formatted="false">Accent color</string>
+    <string name="sc_preview" formatted="false">Preview</string>
+    <string name="sc_more_colors" formatted="false">More colors and custom input</string>
+    <string name="sc_oled" formatted="false">OLED · always #000000</string>
+    <string name="sc_preview_zoom" formatted="false">Expand preview</string>
+    <string name="sc_preview_demo" formatted="false">Preview · music won’t change</string>
+    <string name="sc_line">Line style</string>
+    <string name="sc_line_items">Straight,Wave</string>
+    <string name="sc_synced">Synced</string>
+    <string name="sc_plain">Plain</string>
+    <string name="sc_instant">Changes save automatically</string>
+    <string name="sc_draft">Draft · tap Apply to save</string>
+    <string name="sc_mini_hint">Seek mode uses the main progress bar style.</string>
+    <string name="sc_frozen">Artwork colors are locked. Unlock in Player and palette.</string>
+    <string name="sc_lock_hint">Lock colors in the player once artwork loads.</string>
+    <string name="sc_wave_hint">The wave moves during playback. Set speed to 0 for a static wave.</string>
+    <string name="sc_tools_hint">Hidden and extra actions are in More. Test gestures outside the preview.</string>
+    <string name="sc_sync_hint">Line highlighting requires synced lyrics.</string>
+    <string name="sc_need_manual">Choose manual density.</string>
+    <string name="sc_joined">The joined mini player uses the standard bar.</string>
+    <string name="sc_compact">The compact mini player has one line.</string>
+    <string name="sc_need_seek">Enable the bar or seeking.</string>
+    <string name="sc_need_dynamic">Enable artwork colors first.</string>
+    <string name="sc_minimal">Not used in the minimal player layout.</string>
+    <string name="sc_need_art">Show artwork first.</string>
+    <string name="sc_immersive">Immersive artwork fills the width.</string>
+    <string name="sc_round_vinyl">Vinyl is always round.</string>
+    <string name="sc_vinyl">Choose Vinyl in Player and palette.</string>
+    <string name="sc_saving">Turn off power saving in motion settings.</string>
+    <string name="sc_need_glow">Increase glow strength.</string>
+    <string name="sc_need_blur">Choose a blurred background.</string>
+    <string name="sc_need_bg">Use artwork as the background.</string>
+    <string name="sc_need_layer">Choose a gradient or artwork background.</string>
+    <string name="sc_need_wave">Choose Wave above.</string>
+    <string name="sc_need_sync">Enable current line highlighting.</string>
+    <string name="sc_reduced">Motion is off or power saving is on in full customization.</string>
+    <string name="sc_need_schedule">Enable the schedule.</string>
+    <string name="sc_need_scroll">Enable scrolling text.</string>
+    <string name="sc_flex">Requires Roboto Flex.</string>
+    <string name="sc_schedule_hint">Schedule active. Choosing a mode turns it off.</string>
+    <string name="sc_icons_hint">Applies to previous, play, pause and next in both players.</string>
+    <string name="sc_shapes_hint">Bar corners apply to floating navigation. Tile corners apply to tile actions.</string>
+    <string name="sc_dynamic_hint">Artwork can change the accent during playback.</string>
+    <string name="sc_system_hint">Accent follows Android wallpaper.</string>
+    <string name="sc_base_hint">Accent follows the theme palette.</string>
+    <string name="sc_overrides">Individual color overrides take priority.</string>
+    <string name="sc_two_lines">First line\nDistance to the second line</string>
+    <string name="sc_badge_hint">Without artwork, the source badge becomes a text label.</string>
+    <string name="sc_press_off">Button press motion is off.</string>
 </resources>

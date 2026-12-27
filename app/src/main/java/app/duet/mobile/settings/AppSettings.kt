@@ -550,18 +550,28 @@ internal object AppSettingsStore {
         prefs.remove(KEY_LYRICS_KEEP_SCREEN_ON)
     }
 
+    // Resolve the previous preset inside the serialized write, including rapid taps.
+    fun quickPreset(look: Look) = update { val old = ThemeHistory.read(it); ThemeHistory.commit(it, old, old.quickBase(look)) }
+    fun restoreDesign(expected: ThemeDraft, previous: ThemeDraft) = update {
+        ThemeHistory.commit(it, expected, previous)
+    }
     suspend fun applyDesign(expected: ThemeDraft, next: ThemeDraft) {
         checkNotNull(dataStore).edit { ThemeHistory.commit(it, expected, next) }
     }
     fun screen(o: ScreenOpt, value: Int) = update { it[ScreenPrefs.key(o)] = value.coerceIn(o.min,o.max) }
-    fun controls(set: ControlSet, order: ControlOrder) = update { it[set.key] = set.read(order.encode()).encode() }
+    fun controls(set: ControlSet, order: ControlOrder) = update {
+        val safe = set.read(order.encode())
+        it[set.key] = safe.encode()
+        if (set == ControlSet.TABS && StartTab.fromName(it[KEY_START_TAB]).index !in safe.shown)
+            it[KEY_START_TAB] = StartTab.entries.first { tab -> tab.index == safe.active.first() }.name
+    }
     fun freeze(rgb: Int?) = update {
         if (rgb == null) it.remove(ScreenPrefs.freeze) else it[ScreenPrefs.freeze] = rgb and 0xffffff
     }
     fun resetScreen(group: Int) = update { p ->
         ScreenOpt.entries.filter { it.group == group }.forEach { p.remove(ScreenPrefs.key(it)) }
         when (group) {
-            1 -> p.remove(ControlSet.TABS.key)
+            1 -> { p.remove(ControlSet.TABS.key); p.remove(KEY_START_TAB) }
             2 -> p.remove(ControlSet.MINI.key)
             3 -> p.remove(ScreenPrefs.freeze)
             6 -> {

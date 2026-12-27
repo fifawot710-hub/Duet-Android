@@ -77,6 +77,23 @@ internal data class ThemeDraft(
         require(n == null || n in p.min..p.max)
         return copy(values = if (n == null) values - p else values + (p to n))
     }
+    // A quick change switches the base, not the user's per-mode overrides.
+    val selectedBase: Look? get() = when {
+        get(Param.SCHEDULE) == 1 -> null
+        preset == Look.CLASSIC && get(Param.MODE) == 2 -> Look.CLASSIC
+        else -> Look.entries[get(Param.MODE)]
+    }
+
+    fun quickBase(look: Look): ThemeDraft {
+        if (selectedBase == look) return this
+        return copy(preset = look, values = values - Param.MODE - Param.SCHEDULE)
+    }
+
+    // Player and lyrics override colors only, including when nested.
+    fun screenColors(look: Look) = ThemeDraft(look,
+        values.filterKeys { it.group != 0 } + (Param.FONT to get(Param.FONT)) +
+            (Param.CONTRAST to get(Param.CONTRAST)))
+
     fun reset(group: Int) = copy(
         values = values.filterKeys { it.group != group },
         light = if (group == 0) emptyMap() else light,

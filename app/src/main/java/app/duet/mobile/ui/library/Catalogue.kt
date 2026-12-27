@@ -15,6 +15,9 @@ import app.duet.mobile.ui.components.trackCard
 import app.duet.mobile.ui.components.TrackPrefix
 import app.duet.mobile.ui.settings.sampleType
 import app.duet.mobile.settings.ScreenOpt
+import app.duet.mobile.settings.Param
+import app.duet.mobile.ui.settings.duration
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -404,11 +407,17 @@ internal fun ColumnScope.Catalogue(
             }
         }
     } else {
+        val fadeMs = design.duration(Param.LIST)
+        val opacity = remember { androidx.compose.animation.core.Animatable(if (fadeMs == 0) 1f else 0f) }
+        LaunchedEffect(fadeMs) {
+            if (fadeMs == 0) opacity.snapTo(1f)
+            else opacity.animateTo(1f, androidx.compose.animation.core.tween(fadeMs))
+        }
         LazyColumn(
             state = state,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = opacity.value },
             contentPadding = PaddingValues(bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(design[Param.GAP].dp)
         ) {
             itemsIndexed(results, key = { _, t -> t.key }) { position, track ->
                 val dlRow = downloads.byTrackKey[track.key]

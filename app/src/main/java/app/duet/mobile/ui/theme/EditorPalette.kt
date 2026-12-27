@@ -28,7 +28,7 @@ internal fun ThemeDraft.palette(night: Boolean, wallpaper: Color? = null): Edito
         preset == Look.CLASSIC -> classic
         else -> darkDuet
     }
-    val raw = if (night) dark else light
+    val raw = if (oled) dark - BG else if (night) dark else light
     val hasSeed = Param.SEED in values || get(Param.WALL) == 1 && wallpaper != null ||
         get(Param.SATURATION) != 100 || get(Param.WARMTH) != 0
     val input = wallpaper?.takeIf { get(Param.WALL) == 1 } ?: Color(0xff000000.toInt() or get(Param.SEED))
@@ -71,9 +71,9 @@ internal fun ThemeDraft.palette(night: Boolean, wallpaper: Color? = null): Edito
     val muted = foreground(MUTED, original.muted, layers)
     val link = foreground(ACTIVE, if (hasSeed) seed else original.link, layers)
     foreground(IDLE, muted, layers, 3f)
-    foreground(TRACK, link, listOf(mini), 3f)
-    foreground(LIKE, link, listOf(mini), 3f)
-    val button = foreground(BUTTON, if (hasSeed) seed else original.accent, listOf(mini), 3f)
+    foreground(TRACK, link, layers, 3f)
+    foreground(LIKE, link, layers, 3f)
+    val button = foreground(BUTTON, if (hasSeed) seed else original.accent, listOf(bg, surface, mini), 4.5f)
     val onButton = put(ONBUTTON, if (contrastOf(original.onAccent, button) >= 4.5f) original.onAccent
         else if (contrastOf(Color.Black, button) >= 4.5f) Color.Black else Color.White)
     if (contrastOf(onButton, button) < 4.5f) conflicts += ONBUTTON

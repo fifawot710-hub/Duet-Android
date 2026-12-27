@@ -131,7 +131,7 @@ internal fun MiniPlayer(
                             Text(
                                 text = subtitle,
                                 color = sub,
-                                fontSize = 12.sp,
+                                style = design.sampleType(design[Param.ARTIST], Param.ARTISTFONT),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -147,7 +147,7 @@ internal fun MiniPlayer(
                         else -> "Следующий трек"
                     }
                     val style = screens[ScreenOpt.MINISTYLE]
-                    IconButton(onClick = {
+                    PlayerButton(onClick = {
                         when(id) {
                             0 -> skipToPrevious(player)
                             1 -> togglePlayPause(player)

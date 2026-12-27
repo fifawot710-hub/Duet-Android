@@ -61,7 +61,8 @@ internal fun LyricsPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onClose)
+    val demo = app.duet.mobile.ui.theme.LocalDemoCover.current != null
+    BackHandler(enabled = !demo, onBack = onClose)
 
     val track = state.currentAsTrack()
     SystemBarInk()
@@ -74,7 +75,7 @@ internal fun LyricsPanel(
 
     val view = LocalView.current
     DisposableEffect(view, appSettings.lyricsKeepScreenOn) {
-        if (appSettings.lyricsKeepScreenOn) {
+        if (!demo && appSettings.lyricsKeepScreenOn) {
             val previous = view.keepScreenOn
             view.keepScreenOn = true
             onDispose { view.keepScreenOn = previous }
@@ -83,7 +84,17 @@ internal fun LyricsPanel(
         }
     }
 
-    LaunchedEffect(track?.key, reloadNonce) {
+    val plainSample = app.duet.mobile.ui.theme.LocalDemoPlain.current
+    LaunchedEffect(track?.key, reloadNonce, demo, plainSample) {
+        if (demo) {
+            val lines = listOf("01 · Aurora", "02 · Mira Vale", "03 · Northern Lights",
+                "04 · Skyline", "05 · Nightfall", "06 · Dawn", "07 · Horizon")
+            lyrics = TrackLyrics(lines.joinToString("\n"), if (plainSample) emptyList() else lines.mapIndexed { i, text ->
+                app.duet.mobile.lyrics.LyricLine(i * 20000L, text)
+            }, app.duet.mobile.lyrics.LyricsSource.LOCAL)
+            loading = false
+            return@LaunchedEffect
+        }
         if (track == null) {
             loading = false
             lyrics = null

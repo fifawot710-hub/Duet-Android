@@ -35,8 +35,10 @@ internal val sections = listOf(R.string.colors_group, R.string.fonts_group, R.st
 @Composable
 internal fun wallpaperSeed(): Color? {
     val context = LocalContext.current
-    androidx.compose.ui.platform.LocalConfiguration.current
-    return if (Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context).primary else null
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    return remember(context, config) {
+        if (Build.VERSION.SDK_INT >= 31) dynamicLightColorScheme(context).primary else null
+    }
 }
 
 @Composable
@@ -53,11 +55,15 @@ internal fun ThemeDraft.isNight(): Boolean {
 }
 
 @Composable
-internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = null, close: () -> Unit) {
-    var raw by rememberSaveable { mutableStateOf(initial) }
-    val draft = remember(raw) { ThemeDraft.decode(raw) ?: saved }
-    val change: (ThemeDraft) -> Unit = { raw = it.encode() }
+internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = null, role: PaintRole? = null, close: () -> Unit) {
+    val saver = remember {
+        androidx.compose.runtime.saveable.Saver<ThemeDraft,String>(
+            save = { it.encode() }, restore = { ThemeDraft.decode(it) })
+    }
+    var draft by rememberSaveable(stateSaver = saver) { mutableStateOf(ThemeDraft.decode(initial) ?: saved) }
+    val change: (ThemeDraft) -> Unit = { draft = it }
     var page by rememberSaveable { mutableIntStateOf(target?.group ?: -1) }
+    val slide = remember(page) { mutableStateOf<Pair<Param,Int>?>(null) }
     var confirm by rememberSaveable { mutableIntStateOf(0) }
     var failure by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -77,7 +83,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = n
     }
     Dialog(onDismissRequest = { if (page >= 0) page = -1 else leave() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Surface(color = classic.background, contentColor = classic.text, modifier = Modifier.fillMaxSize()) {
+        Surface(color = paper, contentColor = ink, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { if (page >= 0) page = -1 else leave() }) {
@@ -92,7 +98,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = n
                     val pin = maxHeight >= 430.dp &&
                         androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.4f && page >= 0
                     Column {
-                        if (pin && visible) DesignSample(draft, section = page)
+                        if (pin && visible) DraftPreview(draft, page, slide)
                         key(page) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,28 +112,29 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = n
                                         }
                                     }
                                 }
-                                if (!pin && (visible || page < 0)) DesignSample(draft, section = page)
+                                if (!pin && (visible || page < 0)) DraftPreview(draft, page, slide)
                                 if (page >= 0) {
                                     TextButton(onClick = { visible = !visible }) {
                                         Text(stringResource(if (visible) R.string.hide_preview else R.string.show_preview))
                                     }
-                                    EditorSection(page, draft, night, change, target)
+                                    Text(stringResource(R.string.sc_draft), color = sub, style = MaterialTheme.typography.bodySmall)
+                                    EditorSection(page, draft, night, change, target, role, slide)
                                     OutlinedButton(onClick = { change(draft.reset(page)) }, modifier = Modifier.fillMaxWidth()) {
                                         Text(stringResource(R.string.reset_group))
                                     }
                                 } else {
-                                    Text(stringResource(R.string.editor_hint), color = classic.muted)
+                                    Text(stringResource(R.string.editor_hint), color = sub)
                                     TextButton(onClick = { confirm = 2 }) { Text(stringResource(R.string.reset_all)) }
                                 }
                             }
                         }
                     }
                 }
-                if (badTime) Text(stringResource(R.string.bad_time), color = classic.error)
+                if (badTime) Text(stringResource(R.string.bad_time), color = alertInk)
                 if (conflict != null) {
                     val scheme = stringResource(if (conflict.first) R.string.look_dark else R.string.look_light)
                     val role = stringResource(conflict.second.first().label)
-                    Text(stringResource(R.string.low_contrast, "$scheme · $role"), color = classic.error,
+                    Text(stringResource(R.string.low_contrast, "$scheme · $role"), color = alertInk,
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         var fix = draft
@@ -141,7 +148,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = n
                         change(fix)
                     }) { Text(stringResource(R.string.repair)) }
                 }
-                if (failure) Text(stringResource(R.string.not_saved), color = classic.error)
+                if (failure) Text(stringResource(R.string.not_saved), color = alertInk)
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = ::leave, enabled = !busy, modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.discard))
@@ -176,20 +183,41 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = n
     }
 }
 
+internal fun roundedSetting(raw: Float, range: IntRange, step: Int): Int =
+    (range.first + ((raw - range.first) / step).roundToInt() * step).coerceIn(range)
+
+// A float follows the pointer. Only the displayed number and final result are quantized.
+// No animation clock or polling; the rest of the form never observes raw drag positions.
 @Composable
 internal fun ValueRow(title: String, value: Int, range: IntRange, step: Int = 1,
-                      reset: (() -> Unit)? = null, change: (Int) -> Unit) {
+                      reset: (() -> Unit)? = null, preview: ((Int?) -> Unit)? = null,
+                      change: (Int) -> Unit) {
+    var drag by remember(range, step) { mutableStateOf<Float?>(null) }
+    val raw = drag ?: value.toFloat()
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(value.toString(), color = sky)
+            Text(roundedSetting(raw,range,step).toString(), color = sky)
             if (reset != null) ResetButton(title, reset)
         }
-        Slider(state = controlledSliderState(value.toFloat(), range.first.toFloat()..range.last.toFloat(),
-            if (step > 1) (range.last - range.first) / step - 1 else 0),
-            onValueChange = { change(it.roundToInt().coerceIn(range)) },
+        Slider(state = controlledSliderState(raw, range.first.toFloat()..range.last.toFloat()),
+            onValueChange = {
+                drag = it
+                preview?.invoke(roundedSetting(it,range,step))
+            },
+            onValueChangeFinished = {
+                drag?.let { change(roundedSetting(it,range,step)) }
+                drag = null
+                preview?.invoke(null)
+            },
             modifier = Modifier.semantics { contentDescription = title })
     }
+}
+
+@Composable
+private fun DraftPreview(d: ThemeDraft, section: Int, slide: State<Pair<Param, Int>?>) {
+    val partial = slide.value
+    DesignSample(if (partial == null) d else d.edit(partial.first,partial.second), section)
 }
 
 @Composable
@@ -200,21 +228,26 @@ internal fun ResetButton(title: String, reset: () -> Unit) {
 }
 
 @Composable
-private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit, target: Param?) {
-    val colorsFirst = target == null || target == SEED || target.group != 0
-    if (group == 0 && colorsFirst) ColorTools(d, night, change)
+private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit, target: Param?, role: PaintRole?, slide: MutableState<Pair<Param,Int>?>) {
+
     val context = LocalContext.current
-    val invisible = buildSet {
-        if (d[SCHEDULE] == 0) { add(DAY); add(NIGHT) }
-        if (d[SCROLL] == 0) { add(DELAY); add(VELOCITY) }
-        if (d[FONT] != 2 && d[TITLEFONT] != 2 && d[ARTISTFONT] != 2) add(WIDTH)
-        if (Build.VERSION.SDK_INT < 31) add(WALL)
-        add(SEED)
-    }
-    if (group == 0 && Build.VERSION.SDK_INT < 31) Text(stringResource(R.string.system_colors_hint), color = sub)
-    for (p in Param.entries.filter { it.group == group && it !in invisible }.sortedBy { it != target }) {
+    if (group == 2) Text(stringResource(R.string.sc_icons_hint), color = sub)
+    if (group == 3) Text(stringResource(R.string.sc_shapes_hint), color = sub)
+    for (p in Param.entries.filter { it.group == group && it != SEED }
+        .sortedBy { if (it == target) 0 else if (it == MODE) 1 else 2 }) {
+        val reason = d.blocked(p, Build.VERSION.SDK_INT)
+        if (reason != null) {
+            if (target == p || p == WIDTH || (reason == R.string.sc_reduced && (p == SCROLL || p == SPEED))) {
+                Text(stringResource(p.label) + " · " + stringResource(reason), color = sub)
+            }
+            continue
+        }
         val name = (if (p == target) "→ " else "") + stringResource(p.label)
-        val set: (Int) -> Unit = { change(d.edit(p, it)) }
+        if (p == MODE && d[SCHEDULE] == 1) Text(stringResource(R.string.sc_schedule_hint), color = sub)
+        val set: (Int) -> Unit = {
+            val next = d.edit(p,it)
+            change(if (p == MODE) next.edit(SCHEDULE,0) else next)
+        }
         val reset: () -> Unit = { change(d.edit(p, null)) }
         val options = when (p) {
             MODE -> listOf(R.string.look_system, R.string.look_light, R.string.look_dark, R.string.midnight).map { stringResource(it) }
@@ -236,8 +269,8 @@ private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (Th
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     options.forEachIndexed { index, label ->
                         val v = index + p.min
-                        FilterChip(selected = d[p] == v, onClick = { set(v) }, label = { Text(label) },
-                            leadingIcon = if (d[p] == v) {{ Icon(Icons.Default.Check, null) }} else null)
+                        FilterChip(selected = d[p] == v && (p != MODE || d[SCHEDULE] == 0), onClick = { set(v) }, label = { Text(label) },
+                            leadingIcon = if (d[p] == v && (p != MODE || d[SCHEDULE] == 0)) {{ Icon(Icons.Default.Check, null) }} else null)
                     }
                 }
             }
@@ -257,9 +290,10 @@ private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (Th
             }
             else -> ValueRow(if (d[p] == -1) name + " · " + stringResource(R.string.default_value) else name,
                 if (d[p] == -1) d[RADIUS] else d[p], maxOf(0,p.min)..p.max,
-                when (p) { STROKE -> 100; WEIGHT -> 50; DELAY -> 250; else -> 1 }, reset, set)
+                when (p) { STROKE -> 100; WEIGHT -> 50; DELAY -> 250; else -> 1 }, reset, { n -> slide.value = n?.let { p to it } }, set)
         }
+        if (p == MODE) ColorTools(d, night, change, target == SEED, role)
     }
-    if (group == 0 && !colorsFirst) ColorTools(d, night, change)
+
     if (group == 4) Text(stringResource(R.string.haptic_hint), color = sub)
 }

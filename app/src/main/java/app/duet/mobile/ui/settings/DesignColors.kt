@@ -3,6 +3,8 @@ package app.duet.mobile.ui.settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,45 +32,100 @@ internal val swatches = listOf(
 private fun Int.hex() = "%06X".format(this and 0xffffff)
 private fun Int.rgb() = Color(this or 0xff000000.toInt())
 
+internal fun backgroundChoices(night: Boolean) = if (night)
+    listOf(0x0b0b0d, 0x1b1b1f, 0x141923, 0x201723, 0x211a16)
+else listOf(0xf2f5fb, 0xf6f5f4, 0xfff3e4, 0xfff0f3, 0xfff9df)
+
+internal fun accentChoices(night: Boolean) = if (night)
+    listOf(0x96c5ff, 0xb9baff, 0xd4acff, 0xffadd3, 0xffaba5,
+        0xffbd86, 0xffdc70, 0xa2e795, 0x63dfc5, 0x7adcf5)
+else listOf(0x0752aa, 0x4337a1, 0x712c9d, 0x952558, 0xa32432,
+    0x903c0b, 0x745100, 0x295c24, 0x005d53, 0x00546d)
+
 @Composable
-internal fun ColorTools(d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit) {
-    var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val wallpaper = wallpaperSeed()
-    val scheme = remember(d, night, wallpaper) { d.palette(night, wallpaper) }
-    fun seed(rgb: Int?) = change(d.edit(SEED, rgb).edit(WALL, 0))
-    Text(stringResource(R.string.palette_label), style = MaterialTheme.typography.titleMedium)
+private fun SwatchGrid(colors: List<Int>, chosen: Int?, pick: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-        swatches.forEachIndexed { index, rgb ->
+        colors.forEachIndexed { index, rgb ->
             val desc = stringResource(R.string.palette_pos, index + 1)
-            val chosen = d[WALL] == 0 && d[SEED] == rgb
-            Box(Modifier.size(48.dp).clickable { seed(rgb) }.semantics {
-                contentDescription = "$desc #${rgb.hex()}"; selected = chosen
+            Box(Modifier.size(48.dp).clickable { pick(rgb) }.semantics {
+                contentDescription = "$desc #${rgb.hex()}"; selected = chosen == rgb
             }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(36.dp).background(rgb.rgb(), CircleShape))
-                if (chosen) Box(Modifier.size(46.dp).border(2.dp, Color.White, CircleShape))
+                Box(Modifier.size(36.dp).background(rgb.rgb(), CircleShape).border(1.dp, sub, CircleShape))
+                if (chosen == rgb) {
+                    Box(Modifier.size(46.dp).border(2.dp, ink, CircleShape))
+                    Text("✓",color = if (rgb.rgb().luminance() > .18f) Color.Black else Color.White)
+                }
             }
         }
     }
-    ColorRow(stringResource(SEED.label), d[SEED], { editing = "seed" }, { seed(null) })
+}
+
+@Composable
+internal fun ColorTools(d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit, seedTarget: Boolean, focus: PaintRole?) {
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(focus != null && focus != PaintRole.BG) }
+    var custom by rememberSaveable { mutableStateOf(seedTarget || focus == PaintRole.BG) }
+    val oled = night && d[MODE] == 3
+    val wallpaper = wallpaperSeed()
+    val scheme = remember(d, night, wallpaper) { d.palette(night, wallpaper) }
+    val prefix = if (night) "d" else "l"
+    val overrides = if (night) d.dark else d.light
+    val paletteSource = when {
+        screens[ScreenOpt.DYNAMIC] == 2 && screens.frozen != null -> R.string.sc_frozen
+        screens[ScreenOpt.DYNAMIC] == 2 -> R.string.sc_dynamic_hint
+        d[WALL] == 1 && wallpaper != null -> R.string.sc_system_hint
+        else -> R.string.sc_base_hint
+    }
+    Text(stringResource(paletteSource), color = sub)
+    if (overrides.isNotEmpty()) Text(stringResource(R.string.sc_overrides), color = sub)
+    val bg = scheme[PaintRole.BG].toArgb() and 0xffffff
+    fun seed(rgb: Int?) = change(d.edit(SEED, rgb).edit(WALL, 0))
+    Text(stringResource(R.string.sc_background), style = MaterialTheme.typography.titleMedium)
+    if (oled) Text(stringResource(R.string.sc_oled))
+    else SwatchGrid(backgroundChoices(night),bg) { change(d.paint(night,PaintRole.BG,it)) }
+    val accent = scheme.colors.accent
+    val contrast = contrastOf(accent,scheme.colors.background)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.sc_accent), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Box(Modifier.size(24.dp).background(accent,CircleShape).border(1.dp,sub,CircleShape))
+        Text("%.2f:1".format(contrast), color = if (contrast < 4.5f) alertInk else sub)
+    }
+    val choices = remember(night,bg) {
+        accentChoices(night).filter { contrastOf(it.rgb(),bg.rgb()) >= 4.5f }
+    }
+    val chosen = d[SEED].takeIf { d[WALL] == 0 }
+    SwatchGrid(choices,chosen) { seed(it) }
+    OutlinedButton(onClick = { custom = !custom }, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.sc_more_colors))
+    }
+    if (custom) {
+        if (!oled) ColorRow(stringResource(R.string.sc_background),bg,
+            { editing = prefix + PaintRole.BG.name }, { change(d.paint(night,PaintRole.BG,null)) })
+        Text(stringResource(R.string.palette_label))
+        SwatchGrid(swatches,chosen) { seed(it) }
+        Text(stringResource(R.string.sc_applied_accent, (accent.toArgb() and 0xffffff).hex()),
+            style = MaterialTheme.typography.bodyMedium, color = sub)
+        ColorRow(stringResource(SEED.label), d[SEED], { editing = "seed" }, { seed(null) })
+    }
     OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.custom_roles))
     }
     if (expanded) {
         Text(stringResource(if (night) R.string.dark_roles else R.string.light_roles), color = sky)
-        PaintRole.entries.forEach { role ->
-            val raw = (if (night) d.dark else d.light)[role]
-            val name = stringResource(role.label)
-            ColorRow(if (raw == null) "$name · " + stringResource(R.string.role_inherit) else name,
-                raw ?: (scheme[role].toArgb() and 0xffffff),
-                { editing = (if (night) "d" else "l") + role.name },
-                { change(d.paint(night, role, null)) })
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 288.dp)) {
+            items(PaintRole.entries.filterNot { it == PaintRole.BG }.sortedBy { it != focus }, key = { it.name }) { role ->
+                val raw = overrides[role]
+                val name = (if (role == focus) "→ " else "") + stringResource(role.label)
+                ColorRow(if (raw == null) "$name · " + stringResource(R.string.role_inherit) else name,
+                    raw ?: (scheme[role].toArgb() and 0xffffff),
+                    { editing = prefix + role.name }, { change(d.paint(night,role,null)) })
+            }
         }
     }
     editing?.let { key ->
         val role = if (key == "seed") null else PaintRole.valueOf(key.drop(1))
         val dark = key.startsWith("d")
-        val color = if (role == null) d[SEED] else d.palette(dark, wallpaper)[role].toArgb() and 0xffffff
+        val color = if (role == null) d[SEED] else scheme[role].toArgb() and 0xffffff
         ColorPicker(stringResource(role?.label ?: SEED.label), color, { editing = null }) {
             if (role == null) seed(it) else change(d.paint(dark, role, it))
             editing = null
@@ -116,7 +173,7 @@ internal fun ColorPicker(name: String, initial: Int, dismiss: () -> Unit, choose
                 raw = input.removePrefix("#").uppercase().filter { it in "0123456789ABCDEF" }.take(6)
                 if (raw.length == 6) fromRgb(raw.toInt(16))
             }, singleLine = true, label = { Text("HEX") }, isError = rgb == null)
-            if (rgb == null) Text(stringResource(R.string.invalid_hex), color = classic.error)
+            if (rgb == null) Text(stringResource(R.string.invalid_hex), color = alertInk)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("HSV", "RGB").forEachIndexed { i, label ->
                     FilterChip(mode == i, onClick = { mode = i }, label = { Text(label) })

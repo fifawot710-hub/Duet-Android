@@ -19,6 +19,11 @@ import androidx.core.graphics.get
 import androidx.core.view.WindowCompat
 import androidx.activity.compose.LocalActivity
 
+// Non-null only inside the read-only appearance preview.
+internal val LocalDemoPlain = compositionLocalOf { false }
+internal val LocalDemoMoving = compositionLocalOf { true }
+internal val LocalDemoCover = staticCompositionLocalOf<android.graphics.Bitmap?> { null }
+
 @Composable
 internal fun liveTypography(base: Typography): Typography {
     val d = design
@@ -69,7 +74,12 @@ internal fun LiveTheme(ui: InterfaceSettings, cover: String?, content: @Composab
 @Composable
 internal fun PlayerTheme(lyrics: Boolean = false, content: @Composable () -> Unit) {
     val mode = screens[if (lyrics) ScreenOpt.LYRICS else ScreenOpt.THEME]
-    val d = if (mode == 0) design else ThemeDraft(Look.entries[mode-1])
+    if (lyrics && mode == 0) {
+        content()
+        return
+    }
+    val parent = design
+    val d = remember(mode,parent) { if (mode == 0) parent else parent.screenColors(Look.entries[mode-1]) }
     ScreenTheme(d, !lyrics && screens[ScreenOpt.DYNAMIC] != 0, content)
 }
 
@@ -81,7 +91,14 @@ private fun ScreenTheme(d: ThemeDraft, dynamic: Boolean, content: @Composable ()
     val palette = remember(d, night, wallpaper, color) {
         val target = if (color == null) d else d.edit(Param.SEED,color).edit(Param.WALL,0)
         val candidate = target.palette(night,wallpaper)
-        if (candidate.conflicts.isEmpty()) candidate else target.copy(light = emptyMap(), dark = emptyMap()).palette(night,wallpaper)
+        if (candidate.conflicts.isEmpty()) candidate else {
+            // Prefer a valid manual palette over dropping its overrides for artwork.
+            val manual = d.palette(night, wallpaper)
+            if (manual.conflicts.isEmpty()) manual else {
+                val repaired = manual.conflicts.fold(d) { draft, role -> draft.paint(night, role, null) }.palette(night, wallpaper)
+                if (repaired.conflicts.isEmpty()) repaired else d.copy(light = emptyMap(), dark = emptyMap()).palette(night,wallpaper)
+            }
+        }
     }
     CompositionLocalProvider(LocalDesign provides d, LocalPaint provides palette) {
         DuetAppearance(d.preset, night, palette.colors) {
@@ -102,6 +119,7 @@ internal fun ActionSheet(expanded: Boolean, onDismissRequest: () -> Unit, conten
 
 @Composable
 internal fun SystemBarInk() {
+    if (LocalDemoCover.current != null) return
     val window = LocalActivity.current?.window ?: return
     val light = paper.luminance() > .4f
     // Exiting overlays can outlive the next screen's entry animation. Restoring

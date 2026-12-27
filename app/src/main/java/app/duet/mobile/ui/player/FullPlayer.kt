@@ -2,6 +2,7 @@ package app.duet.mobile.ui.player
 
 import app.duet.mobile.settings.*
 import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.ui.settings.Symbol
 import app.duet.mobile.ui.settings.sampleMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -150,7 +151,7 @@ internal fun FullPlayer(
     var dismissDrag by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
-    BackHandler {
+    BackHandler(enabled = LocalDemoCover.current == null) {
         when {
             lyricsOpen -> lyricsOpen = false
             queueOpen -> queueOpen = false
@@ -242,7 +243,7 @@ internal fun FullPlayer(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
+                        PlayerButton(
                             onClick = onCollapse,
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -273,7 +274,7 @@ internal fun FullPlayer(
                                 )
                             }
                         }
-                        IconButton(
+                        PlayerButton(
                             onClick = { queueOpen = true },
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -483,7 +484,7 @@ internal fun FullPlayer(
                                         else -> ink
                                     }
                                     val style = screens[ScreenOpt.ACTIONS]
-                                    IconButton(onClick = { runTool(id) }, enabled = !busy || id !in 0..1,
+                                    PlayerButton(onClick = { runTool(id) }, heart = id == 1, liked = liked, enabled = !busy || id !in 0..1,
                                         modifier = Modifier.size(48.dp).background(if (style == 0) Color.Transparent else raised,
                                             if (style == 1) CircleShape else RoundedCornerShape(design.radius(Param.BUTTON).dp))) {
                                         if (id == 3 && isDownloading) CircularProgressIndicator(Modifier.size(24.dp)
@@ -492,7 +493,7 @@ internal fun FullPlayer(
                                     }
                                 }
                             }
-                            IconButton(onClick = { extraMenuOpen = true }) {
+                            PlayerButton(onClick = { extraMenuOpen = true }) {
                                 Icon(Icons.Default.MoreVert,stringResource(R.string.sc_more),tint = sub)
                             }
                         }
@@ -562,7 +563,7 @@ internal fun FullPlayer(
                             when (id) {
                                 0 -> {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        IconButton(
+                                        PlayerButton(
                                             onClick = {
                                                 player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
                                             },
@@ -589,49 +590,34 @@ internal fun FullPlayer(
                                     }
                                 }
                                 1 -> {
-                                    IconButton(
+                                    PlayerButton(
                                         onClick = { skipToPrevious(player) },
                                         modifier = Modifier.size(52.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = PlayerIcons.SkipPrevious,
-                                            contentDescription = "Предыдущий трек",
-                                            tint = ink,
-                                            modifier = Modifier.size(34.dp)
-                                        )
+                                        Box(Modifier.semantics { contentDescription = "Предыдущий трек" }) { design.Symbol(0xe045, ink, false) }
                                     }
                                 }
                                 2 -> {
-                                    FilledIconButton(
+                                    PlayerButton(
                                         onClick = { togglePlayPause(player) },
                                         modifier = Modifier
                                             .size(68.dp)
                                             .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" },
-                                        shape = CircleShape,
                                         colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = sky,
-                                            contentColor = paper
+                                            containerColor = LocalDuetColors.current.accent,
+                                            contentColor = LocalDuetColors.current.onAccent
                                         )
                                     ) {
-                                        Icon(
-                                            imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(36.dp)
-                                        )
+                                        design.Symbol(if (state.playing) 0xe034 else 0xe037, LocalDuetColors.current.onAccent, true)
                                     }
                                 }
                                 3 -> {
-                                    IconButton(
+                                    PlayerButton(
                                         onClick = { skipToNext(player) },
                                         enabled = state.canNext,
                                         modifier = Modifier.size(52.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = PlayerIcons.SkipNext,
-                                            contentDescription = "Следующий трек",
-                                            tint = if (state.canNext) ink else sub.copy(alpha = 0.4f),
-                                            modifier = Modifier.size(34.dp)
-                                        )
+                                        Box(Modifier.semantics { contentDescription = "Следующий трек" }) { design.Symbol(0xe044, if (state.canNext) ink else sub.copy(alpha = .4f), false) }
                                     }
                                 }
                                 4 -> {
@@ -642,7 +628,7 @@ internal fun FullPlayer(
                                         else -> "Повтор выключен"
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        IconButton(
+                                        PlayerButton(
                                             onClick = { cycleRepeatMode(player) },
                                             modifier = Modifier.size(48.dp),
                                             colors = IconButtonDefaults.iconButtonColors(
@@ -835,7 +821,7 @@ internal fun FullPlayerSeekSection(
                 Box((if (type == 1) Modifier.size(5.dp,diameter*1.6f) else Modifier.size(diameter))
                     .background(sky,if (type == 0) CircleShape else RoundedCornerShape(2.dp)))
             },
-            track = { TimelineTrack(position/sliderMax, (player?.bufferedPosition ?: 0L)/sliderMax, playing) },
+            track = { TimelineTrack(position/sliderMax, if (LocalDemoCover.current != null) .72f else (player?.bufferedPosition ?: 0L)/sliderMax, playing) },
             onValueChange = { dragPos = it },
             onValueChangeFinished = {
                 dragPos?.let {

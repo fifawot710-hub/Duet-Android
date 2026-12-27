@@ -42,16 +42,17 @@ private val Look.titleId get() = when (this) {
 internal fun AppearancePreview(settings: InterfaceSettings) {
     var edit by rememberSaveable { mutableStateOf<String?>(null) }
     val applied = settings.design
-    Text(stringResource(R.string.editor_hint), color = LocalDuetColors.current.muted, style = MaterialTheme.typography.bodyMedium)
+    ScreenEditor(searchOnly = true)
+    ScreenEditor()
     Button(onClick = { edit = applied.encode() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         Icon(PlayerIcons.Palette, null)
         Spacer(Modifier.width(10.dp))
         Text(stringResource(R.string.customize))
     }
-    ScreenEditor()
     Text(stringResource(R.string.preset_hint), style = MaterialTheme.typography.titleMedium)
-    Options(Look.entries, applied.preset, { stringResource(it.titleId) }, {
-        edit = ThemeDraft(it).encode()
+    if (applied[Param.SCHEDULE] == 1) Text(stringResource(R.string.sc_schedule_hint), color = sub)
+    Options(Look.entries, applied.selectedBase, { stringResource(it.titleId) }, {
+        AppSettingsStore.quickPreset(it)
     })
     if (applied != ThemeDraft(applied.preset)) {
         val dark = applied.isNight()
@@ -65,14 +66,12 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
     }
     DesignSample(applied)
     settings.previous?.let { old ->
-        OutlinedButton(onClick = { edit = old.encode() }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { AppSettingsStore.restoreDesign(applied, old) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.revert_design))
         }
     }
     edit?.let { raw ->
-        CompositionLocalProvider(LocalDesign provides ThemeDraft(Look.CLASSIC), LocalDuetColors provides classic) {
-            DuetAppearance(Look.CLASSIC, true, classic) { DesignEditor(raw, applied) { edit = null } }
-        }
+        DesignEditor(raw, applied) { edit = null }
     }
     HorizontalDivider()
     Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium)
@@ -88,7 +87,7 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
 
 @Composable
 private fun <T> Options(
-    values: List<T>, chosen: T, title: @Composable (T) -> String, onPick: (T) -> Unit
+    values: List<T>, chosen: T?, title: @Composable (T) -> String, onPick: (T) -> Unit
 ) {
     FlowRow(
         Modifier.fillMaxWidth().selectableGroup(),

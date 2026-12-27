@@ -59,7 +59,7 @@ internal fun CoverArt(
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
+        val loaded = LocalDemoCover.current ?: bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded.asImageBitmap(),

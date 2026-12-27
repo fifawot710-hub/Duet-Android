@@ -17,10 +17,10 @@
     <string name="sc_art" formatted="false">Обложки треков</string>
     <string name="sc_source" formatted="false">Источник</string>
     <string name="sc_source_items" formatted="false">Значок,Текст,Скрыт</string>
-    <string name="sc_numbers" formatted="false">Номер трека</string>
+    <string name="sc_numbers" formatted="false">Номера треков в избранном</string>
     <string name="sc_select" formatted="false">Текущий трек</string>
     <string name="sc_select_items" formatted="false">Фон,Рамка,Только цвет</string>
-    <string name="sc_fast" formatted="false">Быстрая прокрутка</string>
+    <string name="sc_fast" formatted="false">Быстрая прокрутка · от 100 треков</string>
     <string name="sc_pin" formatted="false">Закрепить поиск</string>
     <string name="sc_grid" formatted="false">Плейлисты сеткой</string>
     <string name="sc_label" formatted="false">Подписи вкладок</string>
@@ -34,7 +34,7 @@
     <string name="sc_seek_items" formatted="false">Нет,Полоса,Перемотка</string>
     <string name="sc_layout" formatted="false">Компоновка плеера</string>
     <string name="sc_layout_items" formatted="false">Стандарт,Компактная,Иммерсивная,Винил,Минимальная,Текст</string>
-    <string name="sc_theme" formatted="false">Тема плеера</string>
+    <string name="sc_theme" formatted="false">Цвета плеера и мини-плеера</string>
     <string name="sc_theme_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
     <string name="sc_dynamic" formatted="false">Цвета обложки</string>
     <string name="sc_dynamic_items" formatted="false">Выкл.,Плеер,Всё приложение</string>
@@ -52,15 +52,15 @@
     <string name="sc_dim" formatted="false">Затемнение</string>
     <string name="sc_sat" formatted="false">Насыщенность</string>
     <string name="sc_alpha" formatted="false">Непрозрачность фона</string>
-    <string name="sc_thick" formatted="false">Толщина шкалы</string>
-    <string name="sc_knob" formatted="false">Бегунок</string>
-    <string name="sc_wave" formatted="false">Декоративная волна · амплитуда</string>
+    <string name="sc_thick" formatted="false">Толщина линии, dp</string>
+    <string name="sc_knob" formatted="false">Размер бегунка, dp</string>
+    <string name="sc_wave" formatted="false">Высота волны, dp</string>
     <string name="sc_rate" formatted="false">Скорость волны</string>
-    <string name="sc_buffer" formatted="false">Буферизация</string>
+    <string name="sc_buffer" formatted="false">Показывать загруженную часть</string>
     <string name="sc_left" formatted="false">Оставшееся время</string>
     <string name="sc_actions" formatted="false">Вид действий</string>
     <string name="sc_actions_items" formatted="false">Обычные,Круги,Плитки</string>
-    <string name="sc_button" formatted="false">Размер значков действий</string>
+    <string name="sc_button" formatted="false">Размер значков быстрых действий</string>
     <string name="sc_double" formatted="false">Двойное нажатие обложки</string>
     <string name="sc_double_items" formatted="false">Выкл.,Лайк,Очередь,Текст</string>
     <string name="sc_hold" formatted="false">Удержание обложки</string>
@@ -69,14 +69,14 @@
     <string name="sc_right_items" formatted="false">Из приложения,Выкл.,Следующим,В конец</string>
     <string name="sc_leftrow" formatted="false">Строка влево</string>
     <string name="sc_leftrow_items" formatted="false">Из приложения,Выкл.,Следующим,В конец</string>
-    <string name="sc_lyrics" formatted="false">Тема текста</string>
+    <string name="sc_lyrics" formatted="false">Цвета текста и фона</string>
     <string name="sc_lyrics_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
     <string name="sc_text" formatted="false">Размер текста песни</string>
     <string name="sc_space" formatted="false">Интервал строк</string>
     <string name="sc_align" formatted="false">Выравнивание</string>
     <string name="sc_align_items" formatted="false">Слева,По центру,Справа</string>
     <string name="sc_fade" formatted="false">Выделять текущую строку</string>
-    <string name="sc_groups" formatted="false">Библиотека и поиск,Навигация,Мини-плеер,Плеер и палитра,Обложка и фон,Шкала времени,Действия и жесты,Тексты песен</string>
+    <string name="sc_groups" formatted="false">Библиотека и поиск,Навигация,Мини-плеер,Плеер и палитра,Обложка и фон,Полоса прогресса,Действия и жесты,Тексты песен</string>
     <string name="sc_tight" formatted="false">Ручная плотность · отступ</string>
     <string name="sc_time" formatted="false">Длительность</string>
     <string name="sc_playing" formatted="false">Индикатор воспроизведения</string>
@@ -94,15 +94,69 @@
     <string name="sc_anim" formatted="false">Анимация подсветки</string>
     <string name="sc_glowcolor" formatted="false">Цвет свечения</string>
     <string name="sc_glowcolor_items" formatted="false">Акцент,Яндекс,VK,Файл</string>
-    <string name="sc_cap" formatted="false">Форма шкалы</string>
-    <string name="sc_cap_items" formatted="false">Округлая,Прямая</string>
+    <string name="sc_cap" formatted="false">Концы линии</string>
+    <string name="sc_cap_items" formatted="false">Скруглённые,Прямые</string>
     <string name="sc_knobtype" formatted="false">Форма бегунка</string>
     <string name="sc_knobtype_items" formatted="false">Круг,Черта,Квадрат</string>
     <string name="sc_transport" formatted="false">Перемешать,Назад,Пауза,Далее,Повтор</string>
     <string name="sc_move" formatted="false">Удерживайте и перетащите</string>
     <string name="sc_quick" formatted="false">Цвета, шрифты, значки и экраны</string>
+    <string name="sc_quick_row" formatted="false">Быстрые действия · показывать в ряду</string>
     <string name="sc_backdrop" formatted="false">Свой цвет фона плеера</string>
     <string name="sc_header_up" formatted="false">Свайп вверх по шапке</string>
     <string name="sc_header_down" formatted="false">Свайп вниз по шапке</string>
     <string name="sc_header_items" formatted="false">Выкл.,Свернуть,Очередь,Текст</string>
+    <string name="sc_bar_height" formatted="false">Минимальная высота панели, dp</string>
+    <string name="sc_search_design" formatted="false">Поиск по оформлению</string>
+    <string name="sc_applied_accent">Итоговый акцент: #%1$s. При необходимости оттенок корректируется для читаемости.</string>
+    <string name="sc_background" formatted="false">Цвет фона</string>
+    <string name="sc_accent" formatted="false">Цвет акцента</string>
+    <string name="sc_preview" formatted="false">Предпросмотр</string>
+    <string name="sc_more_colors" formatted="false">Другие цвета и ручной выбор</string>
+    <string name="sc_oled" formatted="false">OLED · всегда #000000</string>
+    <string name="sc_preview_zoom" formatted="false">Развернуть предпросмотр</string>
+    <string name="sc_preview_demo" formatted="false">Образец · музыка не изменится</string>
+    <string name="sc_line">Вид линии</string>
+    <string name="sc_line_items">Прямая,Волна</string>
+    <string name="sc_synced">Синхронный</string>
+    <string name="sc_plain">Обычный</string>
+    <string name="sc_instant">Изменения сохраняются сразу</string>
+    <string name="sc_draft">Черновик · для сохранения нажмите «Применить»</string>
+    <string name="sc_mini_hint">В режиме «Перемотка» используется общая полоса прогресса.</string>
+    <string name="sc_frozen">Цвета обложки закреплены. Вернуть автоматический выбор можно в разделе «Плеер и палитра».</string>
+    <string name="sc_lock_hint">Закрепить цвета можно в плеере после загрузки обложки.</string>
+    <string name="sc_wave_hint">Волна движется во время игры. При скорости 0 она неподвижна.</string>
+    <string name="sc_tools_hint">Скрытые действия и те, что не поместились, ищите в «Ещё». Жесты проверяйте вне предпросмотра.</string>
+    <string name="sc_sync_hint">Текущая строка выделяется только у текста с синхронизацией.</string>
+    <string name="sc_need_manual">Выберите плотность «Ручная».</string>
+    <string name="sc_joined">Вместе с мини-плеером панель всегда обычная.</string>
+    <string name="sc_compact">В компактном мини-плеере нет второй строки.</string>
+    <string name="sc_need_seek">Включите полосу или перемотку.</string>
+    <string name="sc_need_dynamic">Сначала включите цвета обложки.</string>
+    <string name="sc_minimal">Недоступно в минимальной компоновке плеера.</string>
+    <string name="sc_need_art">Включите обложку.</string>
+    <string name="sc_immersive">В иммерсивной компоновке обложка на всю ширину.</string>
+    <string name="sc_round_vinyl">Винил всегда круглый.</string>
+    <string name="sc_vinyl">Выберите «Винил» в разделе «Плеер и палитра».</string>
+    <string name="sc_saving">Выключите экономию в разделе движения.</string>
+    <string name="sc_need_glow">Увеличьте силу свечения.</string>
+    <string name="sc_need_blur">Выберите фон «Размытие».</string>
+    <string name="sc_need_bg">Нужна обложка на фоне.</string>
+    <string name="sc_need_layer">Выберите градиент или обложку на фоне.</string>
+    <string name="sc_need_wave">Выберите линию «Волна».</string>
+    <string name="sc_need_sync">Включите выделение текущей строки.</string>
+    <string name="sc_reduced">Движение отключено или включена экономия в полной кастомизации.</string>
+    <string name="sc_need_schedule">Включите расписание.</string>
+    <string name="sc_need_scroll">Включите бегущую строку.</string>
+    <string name="sc_flex">Доступно для Roboto Flex.</string>
+    <string name="sc_schedule_hint">Сейчас действует расписание. Выбор режима отключит его.</string>
+    <string name="sc_icons_hint">Настраиваются кнопки назад, паузы, воспроизведения и вперёд в обоих плеерах.</string>
+    <string name="sc_shapes_hint">Скругление панели видно в плавающем виде, плиток — при выборе плиток для действий.</string>
+    <string name="sc_dynamic_hint">При воспроизведении акцент может меняться по обложке.</string>
+    <string name="sc_system_hint">Акцент берётся из обоев Android.</string>
+    <string name="sc_base_hint">Акцент задаёт палитра темы.</string>
+    <string name="sc_overrides">Цвета отдельных элементов имеют приоритет.</string>
+    <string name="sc_two_lines">Первая строка\nРасстояние до второй строки</string>
+    <string name="sc_badge_hint">Без обложек вместо значка показывается название источника.</string>
+    <string name="sc_press_off">Анимация нажатия отключена.</string>
 </resources>

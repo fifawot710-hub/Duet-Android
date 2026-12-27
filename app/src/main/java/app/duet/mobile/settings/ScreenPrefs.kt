@@ -13,6 +13,7 @@ internal enum class ScreenOpt(val group: Int, val min: Int, val max: Int, val de
     FAST(0, 0, 1, 1, R.string.sc_fast),
     PIN(0, 0, 1, 1, R.string.sc_pin),
     GRID(0, 0, 1, 0, R.string.sc_grid),
+    BAR_HEIGHT(1, 48, 96, 64, R.string.sc_bar_height),
     LABEL(1, 0, 2, 0, R.string.sc_label, R.string.sc_label_items),
     BAR(1, 0, 2, 0, R.string.sc_bar, R.string.sc_bar_items),
     MINI(2, 0, 3, 0, R.string.sc_mini, R.string.sc_mini_items),
@@ -37,7 +38,8 @@ internal enum class ScreenOpt(val group: Int, val min: Int, val max: Int, val de
     ALPHA(4, 0, 100, 70, R.string.sc_alpha),
     THICK(5, 2, 12, 5, R.string.sc_thick),
     KNOB(5, 8, 26, 16, R.string.sc_knob),
-    WAVE(5, 0, 10, 0, R.string.sc_wave),
+    LINE(5, 0, 1, 0, R.string.sc_line, R.string.sc_line_items),
+    WAVE(5, 1, 10, 4, R.string.sc_wave),
     RATE(5, 0, 10, 3, R.string.sc_rate),
     BUFFER(5, 0, 1, 1, R.string.sc_buffer),
     LEFT(5, 0, 1, 0, R.string.sc_left),
@@ -101,12 +103,16 @@ internal data class ScreenPrefs(
 ) {
     operator fun get(opt: ScreenOpt) = values[opt] ?: opt.default
     operator fun get(set: ControlSet) = controls[set] ?: set.read(null)
+    val waveHeight get() = if (get(ScreenOpt.LINE) == 1) get(ScreenOpt.WAVE) else 0
     fun start(id: Int) = id.takeIf { it in get(ControlSet.TABS).shown } ?: get(ControlSet.TABS).active.first()
     companion object {
         val freeze = intPreferencesKey("screen_frozen_rgb")
         fun key(o: ScreenOpt) = intPreferencesKey("screen_opt_" + o.name)
         fun read(p: Preferences) = ScreenPrefs(ScreenOpt.entries.associateWith {
-            p[key(it)]?.takeIf { v -> v in it.min..it.max } ?: it.default
+            // Before a4 amplitude zero meant a straight line. Keep old waves on upgrade.
+            val saved = p[key(it)]
+            if (it == ScreenOpt.LINE && saved == null && (p[key(ScreenOpt.WAVE)] ?: 0) in 1..10) 1
+            else saved?.takeIf { v -> v in it.min..it.max } ?: it.default
         }, ControlSet.entries.associateWith { it.read(p[it.key]) }, p[freeze]?.takeIf { it in 0..0xffffff })
     }
 }
