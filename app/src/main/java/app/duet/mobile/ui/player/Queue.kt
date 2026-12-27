@@ -469,26 +469,23 @@ internal fun QueuePanel(
                                     ) {
                                         Icon(Icons.Default.MoreVert, "Действия с очередью", tint = sub)
                                     }
-                                    ActionSheet(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                                    ActionSheet(expanded = rowMenuOpen, startExpanded = true, onDismissRequest = { rowMenuOpen = false }) {
                                         val rowTrack = state.toTrack(item)
                                         if (rowTrack != null) {
-                                            DropdownMenuItem(
-                                                text = { Text("Волна по треку") },
+                                            TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     onStartTrackWave(rowTrack)
                                                 }
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Добавить в плейлист…") },
+                                            TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     onAddToPlaylist(rowTrack)
                                                 }
                                             )
                                             if (rowTrack.artist.isNotBlank()) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Перейти к исполнителю") },
+                                                TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onOpenArtist(rowTrack)
@@ -496,23 +493,20 @@ internal fun QueuePanel(
                                                 )
                                             }
                                             if (rowTrack.source.isOnlineService) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Открыть альбом") },
+                                                TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onOpenAlbum(rowTrack)
                                                     }
                                                 )
-                                                DropdownMenuItem(
-                                                    text = { Text("Скачать оффлайн") },
+                                                TrackActionItem(MusicSymbol.DOWNLOAD, "Скачать",
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onDownloadTrack(rowTrack)
                                                     }
                                                 )
                                             }
-                                            DropdownMenuItem(
-                                                text = { Text("Поделиться") },
+                                            TrackActionItem(MusicSymbol.SHARE, "Поделиться",
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     context.shareTrack(rowTrack)
@@ -520,8 +514,7 @@ internal fun QueuePanel(
                                             )
                                         }
                                         if (i != state.index && i != state.index + 1) {
-                                            DropdownMenuItem(
-                                                text = { Text("Играть следующим") },
+                                            TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     val target = if (i < state.index) state.index
@@ -531,19 +524,16 @@ internal fun QueuePanel(
                                             )
                                         }
                                         if (i > 0) {
-                                            DropdownMenuItem(
-                                                text = { Text("Поднять выше") },
+                                            TrackActionItem(MusicSymbol.UP, "Поднять выше",
                                                 onClick = { rowMenuOpen = false; player.moveMediaItem(i, i - 1) }
                                             )
                                         }
                                         if (i < entries.lastIndex) {
-                                            DropdownMenuItem(
-                                                text = { Text("Опустить ниже") },
+                                            TrackActionItem(MusicSymbol.DOWN, "Опустить ниже",
                                                 onClick = { rowMenuOpen = false; player.moveMediaItem(i, i + 1) }
                                             )
                                         }
-                                        DropdownMenuItem(
-                                            text = { Text("Убрать из очереди") },
+                                        TrackActionItem(MusicSymbol.REMOVE, "Убрать из очереди",
                                             onClick = { rowMenuOpen = false; player.removeMediaItem(i) }
                                         )
                                     }

@@ -35,7 +35,7 @@
     <string name="sc_layout" formatted="false">Player layout</string>
     <string name="sc_layout_items" formatted="false">Standard,Compact,Immersive,Vinyl,Minimal,Lyrics</string>
     <string name="sc_theme" formatted="false">Player and mini player colors</string>
-    <string name="sc_theme_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
+    <string name="sc_theme_items" formatted="false">Inherit,System,Light,Dark,OLED,Classic</string>
     <string name="sc_dynamic" formatted="false">Cover palette</string>
     <string name="sc_dynamic_items" formatted="false">Off,Player,Everywhere</string>
     <string name="sc_lock" formatted="false">Palette lock button</string>
@@ -70,7 +70,7 @@
     <string name="sc_leftrow" formatted="false">Swipe row left</string>
     <string name="sc_leftrow_items" formatted="false">App default,Off,Next,Last</string>
     <string name="sc_lyrics" formatted="false">Lyrics color scheme</string>
-    <string name="sc_lyrics_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
+    <string name="sc_lyrics_items" formatted="false">Inherit,System,Light,Dark,OLED,Classic</string>
     <string name="sc_text" formatted="false">Lyrics size</string>
     <string name="sc_space" formatted="false">Line gap</string>
     <string name="sc_align" formatted="false">Alignment</string>
@@ -150,7 +150,7 @@
     <string name="sc_need_scroll">Enable scrolling text.</string>
     <string name="sc_flex">Requires Roboto Flex.</string>
     <string name="sc_schedule_hint">Schedule active. Choosing a mode turns it off.</string>
-    <string name="sc_icons_hint">Applies to previous, play, pause and next in both players.</string>
+    <string name="sc_icons_hint">Styles apply to the player, mini player controls and track menus. Set quick action size in Screens and controls → Actions and gestures.</string>
     <string name="sc_shapes_hint">Bar corners apply to floating navigation. Tile corners apply to tile actions.</string>
     <string name="sc_dynamic_hint">Artwork can change the accent during playback.</string>
     <string name="sc_system_hint">Accent follows Android wallpaper.</string>

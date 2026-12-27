@@ -403,44 +403,36 @@ internal fun SearchScreen(
                                 ) {
                                     Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
                                 }
-                                ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Играть следующим") },
+                                ActionSheet(expanded = menuOpen, startExpanded = true, onDismissRequest = { menuOpen = false }) {
+                                    TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
                                         onClick = { menuOpen = false; onPlayNext(track) }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Добавить в конец очереди") },
+                                    TrackActionItem(MusicSymbol.APPEND, "Добавить в конец очереди",
                                         onClick = { menuOpen = false; onAddToEnd(track) }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Волна по треку") },
+                                    TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
                                         onClick = { menuOpen = false; onStartTrackWave(track) }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Добавить в плейлист…") },
+                                    TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
                                         onClick = { menuOpen = false; onAddToPlaylist(track) }
                                     )
                                     if (track.artist.isNotBlank()) {
-                                        DropdownMenuItem(
-                                            text = { Text("Перейти к исполнителю") },
+                                        TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
                                             onClick = { menuOpen = false; onOpenTrackArtist(track) }
                                         )
                                     }
                                     if (track.source.isOnlineService) {
-                                        DropdownMenuItem(
-                                            text = { Text("Открыть альбом") },
+                                        TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
                                             onClick = { menuOpen = false; onOpenTrackAlbum(track) }
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text(if (isDl) "Удалить из загрузок" else "Скачать оффлайн") },
+                                        TrackActionItem(if (isDl) MusicSymbol.DELETE else MusicSymbol.DOWNLOAD, if (isDl) "Удалить из загрузок" else "Скачать",
                                             onClick = {
                                                 menuOpen = false
                                                 if (isDl) onRemoveDownload(track) else onDownloadTrack(track)
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Поделиться") },
+                                    TrackActionItem(MusicSymbol.SHARE, "Поделиться",
                                         onClick = { menuOpen = false; context.shareTrack(track) }
                                     )
                                 }

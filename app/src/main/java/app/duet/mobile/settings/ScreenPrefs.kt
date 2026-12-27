@@ -99,7 +99,8 @@ internal data class ControlOrder(val order: List<Int>, val shown: Set<Int>) {
 internal data class ScreenPrefs(
     val values: Map<ScreenOpt,Int> = emptyMap(),
     val controls: Map<ControlSet,ControlOrder> = emptyMap(),
-    val frozen: Int? = null
+    val frozen: Int? = null,
+    val studio: Studio = Studio()
 ) {
     operator fun get(opt: ScreenOpt) = values[opt] ?: opt.default
     operator fun get(set: ControlSet) = controls[set] ?: set.read(null)
@@ -113,6 +114,7 @@ internal data class ScreenPrefs(
             val saved = p[key(it)]
             if (it == ScreenOpt.LINE && saved == null && (p[key(ScreenOpt.WAVE)] ?: 0) in 1..10) 1
             else saved?.takeIf { v -> v in it.min..it.max } ?: it.default
-        }, ControlSet.entries.associateWith { it.read(p[it.key]) }, p[freeze]?.takeIf { it in 0..0xffffff })
+        }, ControlSet.entries.associateWith { it.read(p[it.key]) }, p[freeze]?.takeIf { it in 0..0xffffff },
+            Studio.read(p[Studio.key]))
     }
 }

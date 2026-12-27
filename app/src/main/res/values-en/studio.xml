@@ -1,0 +1,36 @@
+<resources>
+    <string name="st_editor">Player designer</string>
+    <string name="st_simple">Simple</string>
+    <string name="st_free">Free</string>
+    <string name="st_blocks">Artwork,Title and artist,Quick actions,Progress bar,Playback controls,Lyrics · timer · queue</string>
+    <string name="st_parts">Artwork,Title and artist,Progress bar,Dislike,Like,Playlist,Download,Radio,Share,Equalizer,Details,Timer,More,Shuffle,Previous,Play and pause,Next,Repeat,Lyrics,Queue</string>
+    <string name="st_queue">Queue</string>
+    <string name="st_lyrics">Lyrics</string>
+    <string name="st_override">In free mode the designer sets positions, sizes and visibility. Row settings apply to simple mode.</string>
+    <string name="st_hint">Hold ≡ to drag blocks. Button order and icons are below.</string>
+    <string name="st_drag">Hold and drag. Red means occupied. Drop on another button’s center to swap.</string>
+    <string name="st_undo">Undo</string>
+    <string name="st_redo">Redo</string>
+    <string name="st_reset">Reset</string>
+    <string name="st_reset_hint">Reset both layouts, button order and icons to defaults?</string>
+    <string name="st_exit">Discard changes and leave?</string>
+    <string name="st_stay">Keep editing</string>
+    <string name="st_snap">Grid and golden ratio</string>
+    <string name="st_items">Elements</string>
+    <string name="st_edit">Edit</string>
+    <string name="st_show">Show</string>
+    <string name="st_hide">Hide</string>
+    <string name="st_width">Width</string>
+    <string name="st_size">Size</string>
+    <string name="st_choices">Player icons</string>
+    <string name="st_icon">Icon</string>
+    <string name="st_blocked">Not enough space. Move or shrink a neighboring item.</string>
+    <string name="st_must">This item cannot be hidden.</string>
+    <string name="st_adjust">Center position</string>
+    <string name="st_simple_order">Block order</string>
+    <string name="st_preview">Preview layout</string>
+    <string name="st_more">Hidden actions are available in More.</string>
+    <string name="st_drop">Discard changes</string>
+    <string name="st_finish">Done</string>
+    <string name="st_fallback">Sample • available actions depend on the track</string>
+</resources>

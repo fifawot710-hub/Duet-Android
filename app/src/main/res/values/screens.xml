@@ -35,7 +35,7 @@
     <string name="sc_layout" formatted="false">Компоновка плеера</string>
     <string name="sc_layout_items" formatted="false">Стандарт,Компактная,Иммерсивная,Винил,Минимальная,Текст</string>
     <string name="sc_theme" formatted="false">Цвета плеера и мини-плеера</string>
-    <string name="sc_theme_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
+    <string name="sc_theme_items" formatted="false">Наследовать,Система,Светлая,Тёмная,OLED,Classic</string>
     <string name="sc_dynamic" formatted="false">Цвета обложки</string>
     <string name="sc_dynamic_items" formatted="false">Выкл.,Плеер,Всё приложение</string>
     <string name="sc_lock" formatted="false">Кнопка фиксации палитры</string>
@@ -70,7 +70,7 @@
     <string name="sc_leftrow" formatted="false">Строка влево</string>
     <string name="sc_leftrow_items" formatted="false">Из приложения,Выкл.,Следующим,В конец</string>
     <string name="sc_lyrics" formatted="false">Цвета текста и фона</string>
-    <string name="sc_lyrics_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
+    <string name="sc_lyrics_items" formatted="false">Наследовать,Система,Светлая,Тёмная,OLED,Classic</string>
     <string name="sc_text" formatted="false">Размер текста песни</string>
     <string name="sc_space" formatted="false">Интервал строк</string>
     <string name="sc_align" formatted="false">Выравнивание</string>
@@ -150,7 +150,7 @@
     <string name="sc_need_scroll">Включите бегущую строку.</string>
     <string name="sc_flex">Доступно для Roboto Flex.</string>
     <string name="sc_schedule_hint">Сейчас действует расписание. Выбор режима отключит его.</string>
-    <string name="sc_icons_hint">Настраиваются кнопки назад, паузы, воспроизведения и вперёд в обоих плеерах.</string>
+    <string name="sc_icons_hint">Стиль применяется к плееру, кнопкам мини-плеера и меню трека. Размер быстрых действий задаётся в «Экраны и управление → Действия и жесты».</string>
     <string name="sc_shapes_hint">Скругление панели видно в плавающем виде, плиток — при выборе плиток для действий.</string>
     <string name="sc_dynamic_hint">При воспроизведении акцент может меняться по обложке.</string>
     <string name="sc_system_hint">Акцент берётся из обоев Android.</string>

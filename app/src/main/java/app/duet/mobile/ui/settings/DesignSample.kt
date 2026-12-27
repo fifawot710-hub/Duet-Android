@@ -63,11 +63,11 @@ internal fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean 
 }
 
 @Composable
-internal fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false) {
+internal fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false, sizeDp: Int = get(ICON)) {
     val fill = when (get(FILL)) { 0 -> active; 1 -> true; else -> false }
     val weight = get(STROKE)
     val family = variableFont(symbols[get(STYLE)], weight, filled = fill)
-    val size = with(androidx.compose.ui.platform.LocalDensity.current) { get(ICON).dp.toSp() }
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { sizeDp.dp.toSp() }
     Text(code.toChar().toString(), Modifier.clearAndSetSemantics {}, color = color, fontSize = size,
         fontFamily = family, fontWeight = FontWeight(weight), lineHeight = size, maxLines = 1)
 }

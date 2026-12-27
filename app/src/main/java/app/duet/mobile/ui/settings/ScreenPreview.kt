@@ -45,7 +45,7 @@ internal val LocalScreenSlide = compositionLocalOf<MutableState<Pair<ScreenOpt,I
 
 internal val LocalSampleTarget = compositionLocalOf<MutableState<ScreenOpt?>?> { null }
 
-private fun demoCover(): Bitmap {
+internal fun demoCover(): Bitmap {
     val bitmap = createBitmap(256,256)
     val canvas = android.graphics.Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -61,7 +61,7 @@ private fun demoCover(): Bitmap {
     return bitmap
 }
 
-private fun demoPlayer(): PlayerUiState {
+internal fun demoPlayer(): PlayerUiState {
     val items = listOf("Aurora","Horizon").mapIndexed { i,title ->
         MediaItem.Builder().setMediaId("yandex/" + (i+1)).setMediaMetadata(
             MediaMetadata.Builder().setTitle(title).setArtist("Mira Vale").build()).build()

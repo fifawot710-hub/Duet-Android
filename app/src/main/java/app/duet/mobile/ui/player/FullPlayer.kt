@@ -2,7 +2,6 @@ package app.duet.mobile.ui.player
 
 import app.duet.mobile.settings.*
 import app.duet.mobile.ui.settings.sampleType
-import app.duet.mobile.ui.settings.Symbol
 import app.duet.mobile.ui.settings.sampleMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -27,11 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Info
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.duet.mobile.ui.settings.EqualizerCard
 import androidx.compose.material3.*
@@ -114,9 +108,12 @@ internal fun FullPlayer(
         }
     }
 
-    val layout = screens[ScreenOpt.LAYOUT]
-    val transport = screens[ControlSet.TRANSPORT]
     val currentTrack = state.currentAsTrack()
+    val studio = screens.studio
+    val editing = LocalBoardEditor.current != null
+    val free = studio.free && currentTrack != null
+    val layout = if (free && screens[ScreenOpt.LAYOUT] != 3) 0 else screens[ScreenOpt.LAYOUT]
+    val transport = screens[ControlSet.TRANSPORT]
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var lyricsOpen by rememberSaveable(layout) { mutableStateOf(layout == 5) }
     val double = screens[ScreenOpt.DOUBLE]
@@ -191,375 +188,225 @@ internal fun FullPlayer(
     }
 
     Box(modifier.fillMaxSize()) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = paper
-        ) {
-            Box(Modifier.fillMaxSize().background(paper).systemBarsPadding()) {
-                PlayerBackdrop(state.currentCoverUrl)
-            }
-            val decorated = screens[ScreenOpt.BG] != 0 || layout == 2
-            val plate = if (decorated) Modifier.background(panel,rounded).padding(8.dp) else Modifier
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // Top drag handle + header bar with swipe-down to collapse
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(plate).pointerInput(up, down, onCollapse) {
-                            if (up == 0 && down == 0) return@pointerInput
-                            detectVerticalDragGestures(
-                                onDragStart = { dismissDrag = 0f },
-                                onDragEnd = {
-                                    val action = when {
-                                        dismissDrag >= dismissThresholdPx -> down
-                                        dismissDrag <= -dismissThresholdPx -> up
-                                        else -> 0
-                                    }
-                                    dismissDrag = 0f
-                                    when (action) {
-                                        1 -> onCollapse()
-                                        2 -> queueOpen = true
-                                        3 -> lyricsOpen = true
-                                    }
-                                },
-                                onDragCancel = { dismissDrag = 0f }
-                            ) { _, amount -> dismissDrag += amount }
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally
+        CompositionLocalProvider(LocalPlayerIcons provides studio.variants) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = paper
                 ) {
-                    Box(
-                        Modifier
-                            .padding(top = 2.dp, bottom = 6.dp)
-                            .size(width = 38.dp, height = 4.dp)
-                            .background(sub.copy(alpha = 0.45f), CircleShape)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(Modifier.fillMaxSize().background(paper).systemBarsPadding()) {
+                        PlayerBackdrop(state.currentCoverUrl)
+                    }
+                    val decorated = screens[ScreenOpt.BG] != 0 || layout == 2
+                    val plate = if (decorated) Modifier.background(panel,rounded).padding(8.dp) else Modifier
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (editing) Modifier else Modifier.safeDrawingPadding())
+                            .padding(horizontal = if (free) 12.dp else 20.dp, vertical = if (editing) 0.dp else 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        PlayerButton(
-                            onClick = onCollapse,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.ExpandMore,
-                                contentDescription = "Свернуть плеер",
-                                tint = ink,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                    if (!editing) {
+                        // Top drag handle + header bar with swipe-down to collapse
                         Column(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(plate).pointerInput(up, down, onCollapse) {
+                                    if (up == 0 && down == 0) return@pointerInput
+                                    detectVerticalDragGestures(
+                                        onDragStart = { dismissDrag = 0f },
+                                        onDragEnd = {
+                                            val action = when {
+                                                dismissDrag >= dismissThresholdPx -> down
+                                                dismissDrag <= -dismissThresholdPx -> up
+                                                else -> 0
+                                            }
+                                            dismissDrag = 0f
+                                            when (action) {
+                                                1 -> onCollapse()
+                                                2 -> queueOpen = true
+                                                3 -> lyricsOpen = true
+                                            }
+                                        },
+                                        onDragCancel = { dismissDrag = 0f }
+                                    ) { _, amount -> dismissDrag += amount }
+                                },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = state.currentService?.label ?: "Дуэт",
-                                color = ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
+                            Box(
+                                Modifier
+                                    .padding(top = 2.dp, bottom = 6.dp)
+                                    .size(width = 38.dp, height = 4.dp)
+                                    .background(sub.copy(alpha = 0.45f), CircleShape)
                             )
-                            if (state.index in state.items.indices) {
-                                Text(
-                                    text = "${state.index + 1} из ${state.items.size}",
-                                    color = sub,
-                                    fontSize = 12.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        PlayerButton(
-                            onClick = { queueOpen = true },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.QueueMusic,
-                                contentDescription = "Открыть очередь",
-                                tint = ink,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    Spacer(Modifier.height(8.dp))
-
-                    // Hero cover art with optional independent horizontal swipe gestures
-                    val coverSwipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
-                    val coverMaxShiftPx = with(LocalDensity.current) { 96.dp.toPx() }
-                    var coverDragRaw by remember { mutableFloatStateOf(0f) }
-                    var coverDragging by remember { mutableStateOf(false) }
-                    val coverShift by animateFloatAsState(
-                        targetValue = if (coverDragging) coverDragRaw else 0f,
-                        label = "coverSwipeShift"
-                    )
-                    fun direction(value: Int, default: Boolean, action: Int) =
-                        if (value == 0) { if (default) action else 1 } else value
-                    val left = direction(screens[ScreenOpt.NEXT], swipeCoverNext, 3)
-                    val right = direction(screens[ScreenOpt.BACK], swipeCoverPrev, 2)
-                    val coverSwipeModifier = if (left > 1 || right > 1) {
-                        Modifier.pointerInput(left, right, state.canNext, player) {
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    coverDragging = true
-                                    coverDragRaw = 0f
-                                },
-                                onDragEnd = {
-                                    val dir = when {
-                                        coverDragRaw <= -coverSwipeThresholdPx -> left
-                                        coverDragRaw >= coverSwipeThresholdPx -> right
-                                        else -> 1
-                                    }
-                                    val goNext = dir == 3 && state.canNext
-                                    val goPrev = dir == 2
-                                    coverDragging = false
-                                    coverDragRaw = 0f
-                                    if (goNext) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        skipToNext(player)
-                                    } else if (goPrev) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        skipToPrevious(player)
-                                    }
-                                },
-                                onDragCancel = {
-                                    coverDragging = false
-                                    coverDragRaw = 0f
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PlayerButton(
+                                    onClick = onCollapse,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    MusicIcon(MusicSymbol.COLLAPSE, "Свернуть плеер")
                                 }
-                            ) { change, dragAmount ->
-                                val next = (coverDragRaw + dragAmount).coerceIn(
-                                    if (left == 2 || left == 3 && state.canNext) -coverMaxShiftPx else 0f,
-                                    if (right == 2 || right == 3 && state.canNext) coverMaxShiftPx else 0f
-                                )
-                                if (next != 0f || coverDragRaw != 0f) {
-                                    change.consume()
-                                    coverDragRaw = next
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = state.currentService?.label ?: "Дуэт",
+                                        color = ink,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    if (state.index in state.items.indices) {
+                                        Text(
+                                            text = "${state.index + 1} из ${state.items.size}",
+                                            color = sub,
+                                            fontSize = 12.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                PlayerButton(
+                                    onClick = { queueOpen = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    MusicIcon(MusicSymbol.QUEUE, "Открыть очередь")
                                 }
                             }
                         }
-                    } else Modifier
-
-                    if (screens[ScreenOpt.COVER] == 1 && layout != 4) {
-                        val tapGestures = if (double == 0 && hold == 0) Modifier else
-                            Modifier.pointerInput(double,hold,currentTrack,offlineActive,connected,likeBusy) {
-                                detectTapGestures(onDoubleTap = { gesture(double) }, onLongPress = { gesture(hold) })
-                            }
-                        Box(Modifier.fillMaxWidth().then(coverSwipeModifier).then(tapGestures),
-                            contentAlignment = Alignment.Center) {
-                            HeroCover(state, Modifier.graphicsLayer { translationX = coverShift })
-                        }
-                        Spacer(Modifier.height(12.dp))
                     }
-                    Column(Modifier.fillMaxWidth().then(plate), horizontalAlignment = Alignment.CenterHorizontally) {
-                    FreezePalette()
-                    if (state.buffering) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                            color = sky
-                        )
-                    }
-                    state.errorMessage?.let { err ->
-                        Text(
-                            text = err,
-                            color = gold,
-                            fontSize = 13.sp,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                        )
-                    }
-
-                    // Track title & tappable artist (opens artist across services)
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(
-                            text = state.currentTitle.ifBlank { "Без названия" },
-                            color = ink,
-                            style = design.sampleType(design[Param.HEADING],Param.TITLEFONT,true),
-                            modifier = Modifier.sampleMarquee(design),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val artist = state.currentArtist
-                        if (artist.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = artist,
-                                color = sky,
-                                style = design.sampleType(design[Param.ARTIST],Param.ARTISTFONT),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (currentTrack != null) {
-                                    Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { onOpenArtist(currentTrack) }
-                                        .padding(vertical = 2.dp)
-                                } else Modifier
-                            )
-                        }
-                        state.rescuedFrom?.let { rescued ->
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "Спасён автоподменой · играет из ${rescued.label}",
-                                color = gold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .background(gold.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    // Action row: Dislike/Like (online), Download, Add to playlist, Share/Album & Track Wave
-                    if (currentTrack != null) {
-                        val isOnlineConnected = currentTrack.source.isOnlineService && currentTrack.source in connected && !offlineActive
-                        val dlStatus = downloads.byTrackKey[currentTrack.key]?.status
-                        val isDownloaded = dlStatus == DOWNLOAD_STATUS_DONE
-                        val isDownloading = dlStatus == DOWNLOAD_STATUS_DOWNLOADING || dlStatus == DOWNLOAD_STATUS_QUEUED
-                        val liked = isOnlineConnected && isLiked(currentTrack)
-                        val busy = currentTrack.key in likeBusy
-                        var extraMenuOpen by remember(currentTrack.key) { mutableStateOf(false) }
-                        val labels = stringResource(R.string.sc_tools).split(',')
-                        val order = screens[ControlSet.TOOLS]
-                        val available = order.order.filter { id -> when(id) {
-                            0,1 -> isOnlineConnected
-                            3 -> currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)
-                            4 -> !offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))
-                            8 -> id in order.shown
-                            else -> true
-                        } }
-                        fun runTool(id: Int) {
-                            when(id) {
-                                0 -> onDislike(currentTrack)
-                                1 -> onToggleLike(currentTrack)
-                                2 -> onAddToPlaylist(currentTrack)
-                                3 -> if (isDownloaded || isDownloading) onRemoveDownload(currentTrack) else onDownloadTrack(currentTrack)
-                                4 -> onStartTrackWave(currentTrack)
-                                5 -> context.shareTrack(currentTrack)
-                                6 -> equalizer = true
-                                7 -> details = true
-                                8 -> sleepDialogOpen = true
-                            }
-                        }
-                        fun title(id: Int) = when {
-                            id == 1 && liked -> "Убрать из избранного"
-                            id == 3 && isDownloading -> "Отменить загрузку"
-                            id == 3 && isDownloaded -> "Удалить из загрузок"
-                            else -> labels[id]
-                        }
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val limit = ((maxWidth.value - 48f) / 52f).toInt().coerceAtLeast(0)
-                        val shown = if (layout == 4) emptyList() else available.filter { it in order.shown }.take(limit)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                shown.forEach { id ->
-                                    val icon = when(id) {
-                                        0 -> PlayerIcons.HeartOff
-                                        1 -> if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline
-                                        2 -> PlayerIcons.PlaylistAdd
-                                        3 -> if (isDownloaded) PlayerIcons.DownloadDone else PlayerIcons.Download
-                                        4 -> PlayerIcons.Wave
-                                        6 -> PlayerIcons.Tune
-                                        7 -> Icons.Default.Info
-                                        8 -> PlayerIcons.Timer
-                                        else -> Icons.Default.Share
-                                    }
-                                    val tint = when {
-                                        id == 1 && liked -> LocalPaint.current?.get(PaintRole.LIKE) ?: sky
-                                        id == 3 && isDownloaded -> mint
-                                        else -> ink
-                                    }
-                                    val style = screens[ScreenOpt.ACTIONS]
-                                    PlayerButton(onClick = { runTool(id) }, heart = id == 1, liked = liked, enabled = !busy || id !in 0..1,
-                                        modifier = Modifier.size(48.dp).background(if (style == 0) Color.Transparent else raised,
-                                            if (style == 1) CircleShape else RoundedCornerShape(design.radius(Param.BUTTON).dp))) {
-                                        if (id == 3 && isDownloading) CircularProgressIndicator(Modifier.size(24.dp)
-                                            .semantics { contentDescription = title(id) },strokeWidth = 2.dp)
-                                        else Icon(icon,title(id),Modifier.size(screens[ScreenOpt.BUTTON].dp),tint = tint)
-                                    }
-                                }
-                            }
-                            PlayerButton(onClick = { extraMenuOpen = true }) {
-                                Icon(Icons.Default.MoreVert,stringResource(R.string.sc_more),tint = sub)
-                            }
-                        }
-                        ActionSheet(expanded = extraMenuOpen, onDismissRequest = { extraMenuOpen = false }) {
-                            val mainLabels = stringResource(R.string.sc_transport).split(',')
-                            transport.order.filterNot { it in transport.shown }.forEach { id ->
-                                DropdownMenuItem(text = { Text(mainLabels[id]) }, enabled = id != 3 || state.canNext,
-                                    onClick = {
-                                        extraMenuOpen = false
-                                        when(id) {
-                                            0 -> player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
-                                            1 -> skipToPrevious(player)
-                                            3 -> skipToNext(player)
-                                            4 -> cycleRepeatMode(player)
-                                        }
-                                    })
-                            }
-                            available.filterNot { it in shown }.forEach { id ->
-                                DropdownMenuItem(text = { Text(title(id)) }, enabled = !busy || id !in 0..1,
-                                    onClick = { extraMenuOpen = false; runTool(id) })
-                            }
-                            if (currentTrack.artist.isNotBlank()) DropdownMenuItem(text = { Text("Перейти к исполнителю") },
-                                onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) })
-                            if (isOnlineConnected) DropdownMenuItem(text = { Text("Открыть альбом") },
-                                onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) })
-                        }
-                        }
-                        if (state.waveActive) {
-                            val waveText = state.waveSeedLabel?.let { "Волна · $it" }
-                                ?: "Моя волна · ${state.waveMode.label}"
-                            Text(
-                                text = waveText,
-                                color = sky,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-
-                    // Seek slider & time labels (isolated recomposition scope)
-                    FullPlayerSeekSection(
-                        player = player,
-                        playing = state.playing,
-                        seekable = state.seekable,
-                        seedPos = state.seedPos,
-                        duration = state.duration,
-                        trackIndex = state.index
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    // Main transport controls
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val controlsWidth = maxOf(maxWidth, (transport.active.size * 52 + 16).dp)
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Row(
-                        modifier = Modifier.width(controlsWidth),
-                        horizontalArrangement = if (transport.active.size == 1) Arrangement.Center else Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = if (free) Arrangement.Top else Arrangement.SpaceEvenly
                     ) {
-                        transport.active.forEach { id ->
+                        // Hero cover art with optional independent horizontal swipe gestures
+                        val coverSwipeThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
+                        val coverMaxShiftPx = with(LocalDensity.current) { 96.dp.toPx() }
+                        var coverDragRaw by remember { mutableFloatStateOf(0f) }
+                        var coverDragging by remember { mutableStateOf(false) }
+                        val coverShift by animateFloatAsState(
+                            targetValue = if (coverDragging) coverDragRaw else 0f,
+                            label = "coverSwipeShift"
+                        )
+                        fun direction(value: Int, default: Boolean, action: Int) =
+                            if (value == 0) { if (default) action else 1 } else value
+                        val left = direction(screens[ScreenOpt.NEXT], swipeCoverNext, 3)
+                        val right = direction(screens[ScreenOpt.BACK], swipeCoverPrev, 2)
+                        val coverSwipeModifier = if (left > 1 || right > 1) {
+                            Modifier.pointerInput(left, right, state.canNext, player) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        coverDragging = true
+                                        coverDragRaw = 0f
+                                    },
+                                    onDragEnd = {
+                                        val dir = when {
+                                            coverDragRaw <= -coverSwipeThresholdPx -> left
+                                            coverDragRaw >= coverSwipeThresholdPx -> right
+                                            else -> 1
+                                        }
+                                        val goNext = dir == 3 && state.canNext
+                                        val goPrev = dir == 2
+                                        coverDragging = false
+                                        coverDragRaw = 0f
+                                        if (goNext) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            skipToNext(player)
+                                        } else if (goPrev) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            skipToPrevious(player)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        coverDragging = false
+                                        coverDragRaw = 0f
+                                    }
+                                ) { change, dragAmount ->
+                                    val next = (coverDragRaw + dragAmount).coerceIn(
+                                        if (left == 2 || left == 3 && state.canNext) -coverMaxShiftPx else 0f,
+                                        if (right == 2 || right == 3 && state.canNext) coverMaxShiftPx else 0f
+                                    )
+                                    if (next != 0f || coverDragRaw != 0f) {
+                                        change.consume()
+                                        coverDragRaw = next
+                                    }
+                                }
+                            }
+                        } else Modifier
+
+                        @Composable fun ArtworkBlock() {
+                            if (free || (screens[ScreenOpt.COVER] == 1 && layout != 4)) {
+                                val tapGestures = if (double == 0 && hold == 0) Modifier else
+                                    Modifier.pointerInput(double,hold,currentTrack,offlineActive,connected,likeBusy) {
+                                        detectTapGestures(onDoubleTap = { gesture(double) }, onLongPress = { gesture(hold) })
+                                    }
+                                Box(Modifier.fillMaxWidth().then(coverSwipeModifier).then(tapGestures),
+                                    contentAlignment = Alignment.Center) {
+                                    HeroCover(state, Modifier.graphicsLayer { translationX = coverShift }, free)
+                                }
+                            }
+                        }
+                        @Composable fun SongBlock() {
+                            // Track title & tappable artist (opens artist across services)
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = state.currentTitle.ifBlank { "Без названия" },
+                                    color = ink,
+                                    style = design.sampleType(design[Param.HEADING],Param.TITLEFONT,true),
+                                    modifier = Modifier.sampleMarquee(design),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = if (free) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val artist = state.currentArtist
+                                if (artist.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = artist,
+                                        color = sky,
+                                        style = design.sampleType(design[Param.ARTIST],Param.ARTISTFONT),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = if (currentTrack != null) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onOpenArtist(currentTrack) }
+                                                .padding(vertical = 2.dp)
+                                        } else Modifier
+                                    )
+                                }
+                                if (!free) state.rescuedFrom?.let { rescued ->
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "Спасён автоподменой · играет из ${rescued.label}",
+                                        color = gold,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier
+                                            .background(gold.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        @Composable fun SeekBlock() {
+                            // Seek slider & time labels (isolated recomposition scope)
+                            FullPlayerSeekSection(
+                                player = player,
+                                playing = state.playing,
+                                seekable = state.seekable,
+                                seedPos = state.seedPos,
+                                duration = state.duration,
+                                trackIndex = state.index
+                            )
+                        }
+                        @Composable fun TransportButton(id: Int, size: Int? = null) {
                             when (id) {
                                 0 -> {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -567,19 +414,16 @@ internal fun FullPlayer(
                                             onClick = {
                                                 player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
                                             },
-                                            modifier = Modifier.size(48.dp),
+                                            modifier = Modifier.size((size ?: 48).dp),
                                             colors = IconButtonDefaults.iconButtonColors(
                                                 containerColor = if (state.shuffleEnabled) sky.copy(alpha = 0.2f) else Color.Transparent
                                             )
                                         ) {
-                                            Icon(
-                                                imageVector = PlayerIcons.Shuffle,
-                                                contentDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено",
-                                                tint = if (state.shuffleEnabled) sky else sub,
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            MusicIcon(MusicSymbol.SHUFFLE,
+                                                if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено",
+                                                if (state.shuffleEnabled) sky else sub, state.shuffleEnabled)
                                         }
-                                        Box(
+                                        if (size == null) Box(
                                             Modifier
                                                 .size(4.dp)
                                                 .background(
@@ -592,32 +436,32 @@ internal fun FullPlayer(
                                 1 -> {
                                     PlayerButton(
                                         onClick = { skipToPrevious(player) },
-                                        modifier = Modifier.size(52.dp)
+                                        modifier = Modifier.size((size ?: 52).dp)
                                     ) {
-                                        Box(Modifier.semantics { contentDescription = "Предыдущий трек" }) { design.Symbol(0xe045, ink, false) }
+                                        MusicIcon(MusicSymbol.PREVIOUS, "Предыдущий трек")
                                     }
                                 }
                                 2 -> {
                                     PlayerButton(
                                         onClick = { togglePlayPause(player) },
                                         modifier = Modifier
-                                            .size(68.dp)
+                                            .size((size ?: 68).dp)
                                             .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" },
                                         colors = IconButtonDefaults.filledIconButtonColors(
                                             containerColor = LocalDuetColors.current.accent,
                                             contentColor = LocalDuetColors.current.onAccent
                                         )
                                     ) {
-                                        design.Symbol(if (state.playing) 0xe034 else 0xe037, LocalDuetColors.current.onAccent, true)
+                                        MusicIcon(if (state.playing) MusicSymbol.PAUSE else MusicSymbol.PLAY, tint = LocalDuetColors.current.onAccent, active = true)
                                     }
                                 }
                                 3 -> {
                                     PlayerButton(
                                         onClick = { skipToNext(player) },
                                         enabled = state.canNext,
-                                        modifier = Modifier.size(52.dp)
+                                        modifier = Modifier.size((size ?: 52).dp)
                                     ) {
-                                        Box(Modifier.semantics { contentDescription = "Следующий трек" }) { design.Symbol(0xe044, if (state.canNext) ink else sub.copy(alpha = .4f), false) }
+                                        MusicIcon(MusicSymbol.PLAY_NEXT, "Следующий трек", if (state.canNext) ink else sub.copy(alpha = .4f))
                                     }
                                 }
                                 4 -> {
@@ -630,23 +474,15 @@ internal fun FullPlayer(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         PlayerButton(
                                             onClick = { cycleRepeatMode(player) },
-                                            modifier = Modifier.size(48.dp),
+                                            modifier = Modifier.size((size ?: 48).dp),
                                             colors = IconButtonDefaults.iconButtonColors(
                                                 containerColor = if (repeatActive) sky.copy(alpha = 0.2f) else Color.Transparent
                                             )
                                         ) {
-                                            Icon(
-                                                imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                                                    PlayerIcons.RepeatOne
-                                                } else {
-                                                    PlayerIcons.Repeat
-                                                },
-                                                contentDescription = repeatDesc,
-                                                tint = if (repeatActive) sky else sub,
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            MusicIcon(if (state.repeatMode == Player.REPEAT_MODE_ONE) MusicSymbol.ONE else MusicSymbol.REPEAT,
+                                                repeatDesc, if (repeatActive) sky else sub, repeatActive)
                                         }
-                                        Box(
+                                        if (size == null) Box(
                                             Modifier
                                                 .size(4.dp)
                                                 .background(
@@ -658,102 +494,302 @@ internal fun FullPlayer(
                                 }
                             }
                         }
-                    }
-
-                    }
-                    }
-                    Spacer(Modifier.height(14.dp))
-
-                    // Bottom secondary row: Lyrics, Sleep Timer & Queue buttons
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { lyricsOpen = true },
-                            enabled = state.currentAsTrack() != null,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
-                            border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.Lyrics,
-                                contentDescription = null,
-                                tint = sky,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Текст",
-                                color = ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.sp
-                            )
+                        @Composable fun ControlsBlock() {
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val controlsWidth = maxOf(maxWidth, (transport.active.size * 52 + 16).dp)
+                                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                    Row(
+                                        modifier = Modifier.width(controlsWidth),
+                                        horizontalArrangement = if (transport.active.size == 1) Arrangement.Center else Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        transport.active.forEach { id -> TransportButton(id) }
+                                    }
+                                }
+                            }
                         }
 
-                        val sleepActive = state.sleepAfterTrack || state.sleepRemainingMs > 0L
-                        val sleepText = when {
-                            state.sleepAfterTrack -> "После"
-                            state.sleepRemainingMs > 0L -> clock(state.sleepRemainingMs)
-                            else -> "Таймер"
-                        }
-                        if (currentTrack == null || 8 !in screens[ControlSet.TOOLS].shown) OutlinedButton(
-                            onClick = { sleepDialogOpen = true },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (sleepActive) sky.copy(alpha = 0.14f) else panel
-                            ),
-                            border = BorderStroke(1.dp, if (sleepActive) sky else sub.copy(alpha = 0.3f))
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.Timer,
-                                contentDescription = null,
-                                tint = if (sleepActive) sky else sub,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = sleepText,
-                                color = if (sleepActive) sky else ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.sp
-                            )
-                        }
+                        @Composable fun FooterBlock() {
+                            // Bottom secondary row: Lyrics, Sleep Timer & Queue buttons
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { lyricsOpen = true },
+                                    enabled = state.currentAsTrack() != null,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
+                                    border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
+                                ) {
+                                    MusicIcon(MusicSymbol.LYRICS, tint = sky, size = 24)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Текст",
+                                        color = ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 12.sp
+                                    )
+                                }
 
-                        OutlinedButton(
-                            onClick = { queueOpen = true },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
-                            border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.QueueMusic,
-                                contentDescription = null,
-                                tint = sky,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Очередь · ${state.items.size}",
-                                color = ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.sp
-                            )
+                                val sleepActive = state.sleepAfterTrack || state.sleepRemainingMs > 0L
+                                val sleepText = when {
+                                    state.sleepAfterTrack -> "После"
+                                    state.sleepRemainingMs > 0L -> clock(state.sleepRemainingMs)
+                                    else -> "Таймер"
+                                }
+                                if (currentTrack == null || 8 !in screens[ControlSet.TOOLS].shown) OutlinedButton(
+                                    onClick = { sleepDialogOpen = true },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (sleepActive) sky.copy(alpha = 0.14f) else panel
+                                    ),
+                                    border = BorderStroke(1.dp, if (sleepActive) sky else sub.copy(alpha = 0.3f))
+                                ) {
+                                    MusicIcon(MusicSymbol.TIMER, tint = if (sleepActive) sky else sub, active = sleepActive, size = 24)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = sleepText,
+                                        color = if (sleepActive) sky else ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { queueOpen = true },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = panel),
+                                    border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
+                                ) {
+                                    MusicIcon(MusicSymbol.QUEUE, tint = sky, size = 24)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Очередь · ${state.items.size}",
+                                        color = ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                        @Composable fun ActionBlock() {
+                            if (currentTrack != null) {
+                                val isOnlineConnected = currentTrack.source.isOnlineService && currentTrack.source in connected && !offlineActive
+                                val dlStatus = downloads.byTrackKey[currentTrack.key]?.status
+                                val isDownloaded = dlStatus == DOWNLOAD_STATUS_DONE
+                                val isDownloading = dlStatus == DOWNLOAD_STATUS_DOWNLOADING || dlStatus == DOWNLOAD_STATUS_QUEUED
+                                val liked = isOnlineConnected && isLiked(currentTrack)
+                                val busy = currentTrack.key in likeBusy
+                                var extraMenuOpen by remember(currentTrack.key) { mutableStateOf(false) }
+                                val labels = stringResource(R.string.sc_tools).split(',')
+                                val order = screens[ControlSet.TOOLS]
+                                val available = order.order.filter { id -> when(id) {
+                                    0,1 -> isOnlineConnected
+                                    3 -> currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)
+                                    4 -> !offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))
+                                    8 -> free || id in order.shown
+                                    else -> true
+                                } }
+                                fun runTool(id: Int) {
+                                    when(id) {
+                                        0 -> onDislike(currentTrack)
+                                        1 -> onToggleLike(currentTrack)
+                                        2 -> onAddToPlaylist(currentTrack)
+                                        3 -> if (isDownloaded || isDownloading) onRemoveDownload(currentTrack) else onDownloadTrack(currentTrack)
+                                        4 -> onStartTrackWave(currentTrack)
+                                        5 -> context.shareTrack(currentTrack)
+                                        6 -> equalizer = true
+                                        7 -> details = true
+                                        8 -> sleepDialogOpen = true
+                                    }
+                                }
+                                fun toolIcon(id: Int) = when (id) {
+                                    0 -> MusicSymbol.DISLIKE
+                                    1 -> MusicSymbol.LIKE
+                                    2 -> MusicSymbol.PLAYLIST
+                                    3 -> when {
+                                        isDownloading -> MusicSymbol.DELETE
+                                        isDownloaded -> MusicSymbol.DOWNLOADED
+                                        else -> MusicSymbol.DOWNLOAD
+                                    }
+                                    4 -> MusicSymbol.WAVE
+                                    5 -> MusicSymbol.SHARE
+                                    6 -> MusicSymbol.EQUALIZER
+                                    7 -> MusicSymbol.INFO
+                                    8 -> MusicSymbol.TIMER
+                                    else -> error("Unknown player tool")
+                                }
+                                fun title(id: Int) = when {
+                                    id == 1 && liked -> "Убрать из избранного"
+                                    id == 3 && isDownloading -> "Отменить загрузку"
+                                    id == 3 && isDownloaded -> "Удалить из загрузок"
+                                    else -> labels[id]
+                                }
+                                @Composable fun ToolButton(id: Int, size: Int = 48) {
+                                    val icon = toolIcon(id)
+                                    val tint = when {
+                                        id == 1 && liked -> LocalPaint.current?.get(PaintRole.LIKE) ?: sky
+                                        id == 3 && isDownloaded -> mint
+                                        else -> ink
+                                    }
+                                    val style = screens[ScreenOpt.ACTIONS]
+                                    PlayerButton(onClick = { runTool(id) }, heart = id == 1, liked = liked, enabled = !busy || id !in 0..1,
+                                        modifier = Modifier.size(size.dp).background(if (style == 0) Color.Transparent else raised,
+                                            if (style == 1) CircleShape else RoundedCornerShape(design.radius(Param.BUTTON).dp))) {
+                                        if (id == 3 && isDownloading) CircularProgressIndicator(Modifier.size(24.dp)
+                                            .semantics { contentDescription = title(id) },strokeWidth = 2.dp)
+                                        else MusicIcon(icon, title(id), tint,
+                                            active = (id == 1 && liked) || (id == 3 && isDownloaded) || (id == 4 && state.waveActive),
+                                            size = if (free) (size * .52f).toInt().coerceIn(24,44) else screens[ScreenOpt.BUTTON])
+                                    }
+                                }
+                                @Composable fun MoreButton(size: Int = 48) {
+                                    PlayerButton(onClick = { extraMenuOpen = true }, modifier = Modifier.size(size.dp)) {
+                                        MusicIcon(MusicSymbol.MORE, stringResource(R.string.sc_more), sub)
+                                    }
+                                }
+                                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                    val limit = ((maxWidth.value - 48f) / 52f).toInt().coerceAtLeast(0)
+                                    val shown = when {
+                                        free -> studio.slots.keys.map { it.tool }.filter { it >= 0 }
+                                        layout == 4 -> emptyList()
+                                        else -> available.filter { it in order.shown }.take(limit)
+                                    }
+                                    if (free) {
+                                        StudioBoard(studio) { part, size ->
+                                            val enabled = part.tool < 0 || part.tool in available
+                                            CompositionLocalProvider(LocalBoardIconSize provides (size * .52f).toInt().coerceIn(24,44)) {
+                                                when {
+                                                    part == Part.ART -> ArtworkBlock()
+                                                    part == Part.TITLE -> SongBlock()
+                                                    part == Part.SEEK -> SeekBlock()
+                                                    part == Part.MORE -> MoreButton(size)
+                                                    part.transport >= 0 -> TransportButton(part.transport,size)
+                                                    part.tool >= 0 -> if (enabled) ToolButton(part.tool,size)
+                                                    part == Part.QUEUE -> PlayerButton({ queueOpen = true }, Modifier.size(size.dp)) {
+                                                        MusicIcon(MusicSymbol.QUEUE, stringResource(R.string.st_queue))
+                                                    }
+                                                    part == Part.LYRICS -> PlayerButton({ lyricsOpen = true }, Modifier.size(size.dp)) {
+                                                        MusicIcon(MusicSymbol.LYRICS, stringResource(R.string.st_lyrics))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                shown.forEach { id -> ToolButton(id) }
+                                            }
+                                            MoreButton()
+                                        }
+                                    }
+                                    ActionSheet(expanded = extraMenuOpen, startExpanded = true, onDismissRequest = { extraMenuOpen = false }) {
+                                        val mainLabels = stringResource(R.string.sc_transport).split(',')
+                                        val visibleTransport = if (free) studio.slots.keys.map { it.transport } else transport.shown
+                                        transport.order.filterNot { it in visibleTransport }.forEach { id ->
+                                            val icon = when (id) {
+                                                0 -> MusicSymbol.SHUFFLE
+                                                1 -> MusicSymbol.PREVIOUS
+                                                3 -> MusicSymbol.PLAY_NEXT
+                                                else -> if (state.repeatMode == Player.REPEAT_MODE_ONE) MusicSymbol.ONE else MusicSymbol.REPEAT
+                                            }
+                                            TrackActionItem(icon, mainLabels[id], enabled = id != 3 || state.canNext,
+                                                onClick = {
+                                                    extraMenuOpen = false
+                                                    when(id) {
+                                                        0 -> player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
+                                                        1 -> skipToPrevious(player)
+                                                        3 -> skipToNext(player)
+                                                        4 -> cycleRepeatMode(player)
+                                                    }
+                                                })
+                                        }
+                                        available.filterNot { it in shown }.forEach { id ->
+                                            TrackActionItem(if (id == 3 && isDownloaded) MusicSymbol.DELETE else toolIcon(id), title(id), enabled = !busy || id !in 0..1,
+                                                onClick = { extraMenuOpen = false; runTool(id) })
+                                        }
+                                        if (free && Part.LYRICS !in studio.slots)
+                                            TrackActionItem(MusicSymbol.LYRICS, stringResource(R.string.st_lyrics)) {
+                                                extraMenuOpen = false
+                                                lyricsOpen = true
+                                            }
+                                        if (currentTrack.artist.isNotBlank()) TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                            onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) })
+                                        if (isOnlineConnected) TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                            onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) })
+                                    }
+                                }
+                                if (state.waveActive) {
+                                    val waveText = state.waveSeedLabel?.let { "Волна · $it" }
+                                        ?: "Моя волна · ${state.waveMode.label}"
+                                    Text(
+                                        text = waveText,
+                                        color = sky,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (!editing && (state.buffering || state.errorMessage != null || free && state.rescuedFrom != null ||
+                                screens[ScreenOpt.LOCK] == 1 && screens[ScreenOpt.DYNAMIC] != 0)) {
+                            Column(Modifier.fillMaxWidth().then(plate),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (LocalDemoCover.current == null) FreezePalette()
+                                if (state.buffering) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                        color = sky
+                                    )
+                                }
+                                state.errorMessage?.let { err ->
+                                    Text(
+                                        text = err,
+                                        color = gold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                    )
+                                }
+                                if (free) state.rescuedFrom?.let { Text("Автоподмена · " + it.label, color = gold) }
+                            }
+                        }
+                        if (free) {
+                            ActionBlock()
+                        } else {
+                            for (block in studio.blocks) key(block) {
+                                if (block != Block.ART || screens[ScreenOpt.COVER] == 1 && layout != 4) {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (block == Block.ART) Modifier else plate),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        when (block) {
+                                            Block.ART -> ArtworkBlock()
+                                            Block.TITLE -> SongBlock()
+                                            Block.TOOLS -> ActionBlock()
+                                            Block.SEEK -> SeekBlock()
+                                            Block.TRANSPORT -> ControlsBlock()
+                                            Block.FOOTER -> FooterBlock()
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
         }
 
         // Right-side Queue drawer sliding in horizontally from the right

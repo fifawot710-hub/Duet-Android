@@ -249,7 +249,7 @@ internal fun DetailScreen(
                         Icon(PlayerIcons.Download, null, tint = mint, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Скачать оффлайн (${downloadableTracks.size})",
+                            text = "Скачать (${downloadableTracks.size})",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
@@ -407,73 +407,61 @@ internal fun DetailScreen(
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
                             }
-                            ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ActionSheet(expanded = menuOpen, startExpanded = true, onDismissRequest = { menuOpen = false }) {
                                 if (playable) {
-                                    DropdownMenuItem(
-                                        text = { Text("Играть следующим") },
+                                    TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
                                         onClick = { menuOpen = false; onPlayNext(track) }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Добавить в конец очереди") },
+                                    TrackActionItem(MusicSymbol.APPEND, "Добавить в конец очереди",
                                         onClick = { menuOpen = false; onAddToEnd(track) }
                                     )
                                     if (!offlineActive && (track.source in connected || (track.source == Source.LOCAL && connected.isNotEmpty()))) {
-                                        DropdownMenuItem(
-                                            text = { Text("Волна по треку") },
+                                        TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
                                             onClick = { menuOpen = false; onStartTrackWave(track) }
                                         )
                                     }
                                 }
                                 if (localPlaylistId == null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Добавить в плейлист…") },
+                                    TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
                                         onClick = { menuOpen = false; onAddToPlaylist(track) }
                                     )
                                 }
                                 if (track.artist.isNotBlank()) {
-                                    DropdownMenuItem(
-                                        text = { Text("Перейти к исполнителю") },
+                                    TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
                                         onClick = { menuOpen = false; onOpenArtist(track) }
                                     )
                                 }
                                 if (detail !is CollectionDetail.Album && !offlineActive && track.source.isOnlineService && track.source in connected) {
-                                    DropdownMenuItem(
-                                        text = { Text("Открыть альбом") },
+                                    TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
                                         onClick = { menuOpen = false; onOpenAlbum(track) }
                                     )
                                 }
                                 if (track.source.isOnlineService && track.available) {
                                     if (isDownloaded || isDownloading) {
-                                        DropdownMenuItem(
-                                            text = { Text("Удалить из загрузок") },
+                                        TrackActionItem(MusicSymbol.DELETE, "Удалить из загрузок",
                                             onClick = { menuOpen = false; onRemoveDownload(track) }
                                         )
                                     } else if (!offlineActive && track.source in connected) {
-                                        DropdownMenuItem(
-                                            text = { Text("Скачать оффлайн") },
+                                        TrackActionItem(MusicSymbol.DOWNLOAD, "Скачать",
                                             onClick = { menuOpen = false; onDownloadTracks(listOf(track)) }
                                         )
                                     }
                                 }
-                                DropdownMenuItem(
-                                    text = { Text("Поделиться") },
+                                TrackActionItem(MusicSymbol.SHARE, "Поделиться",
                                     onClick = { menuOpen = false; context.shareTrack(track) }
                                 )
                                 if (localPlaylistId != null) {
                                     if (idx > 0) {
-                                        DropdownMenuItem(
-                                            text = { Text("Поднять выше") },
+                                        TrackActionItem(MusicSymbol.UP, "Поднять выше",
                                             onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, idx, idx - 1) }
                                         )
                                     }
                                     if (idx < tracks.lastIndex) {
-                                        DropdownMenuItem(
-                                            text = { Text("Опустить ниже") },
+                                        TrackActionItem(MusicSymbol.DOWN, "Опустить ниже",
                                             onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, idx, idx + 1) }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("Убрать из плейлиста") },
+                                    TrackActionItem(MusicSymbol.REMOVE, "Убрать из плейлиста",
                                         onClick = { menuOpen = false; onRemoveFromLocalPlaylist(localPlaylistId, track.key) }
                                     )
                                 }

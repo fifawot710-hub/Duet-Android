@@ -109,9 +109,15 @@ private fun ScreenTheme(d: ThemeDraft, dynamic: Boolean, content: @Composable ()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ActionSheet(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun ActionSheet(
+    expanded: Boolean, onDismissRequest: () -> Unit,
+    startExpanded: Boolean = false, content: @Composable ColumnScope.() -> Unit
+) {
     if (!expanded) return
     ModalBottomSheet(onDismissRequest = onDismissRequest,
+        sheetState = if (startExpanded) rememberBottomSheetState(
+            SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ) else rememberBottomSheetState(SheetValue.Hidden),
         containerColor = LocalPaint.current?.get(PaintRole.MENU) ?: panel, contentColor = ink) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), content = content)
     }

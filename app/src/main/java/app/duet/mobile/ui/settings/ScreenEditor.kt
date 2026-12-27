@@ -48,6 +48,7 @@ internal fun ScreenEditor(
     }
     var page by rememberSaveable { mutableIntStateOf(-1) }
     var focus by rememberSaveable { mutableStateOf("") }
+    var studioOpen by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf<String?>(null) }
     val heading = stringResource(when {
         searchOnly -> R.string.sc_search_design
@@ -109,6 +110,10 @@ internal fun ScreenEditor(
                                     else -> null
                                 }
                                 if (hint != null) Text(stringResource(hint), color = sub)
+                                if (page == 3 || page == 4 || page == 6) {
+                                    if (screens.studio.free) Text(stringResource(R.string.st_override),color = sub)
+                                    TextButton({ studioOpen = true }) { Text(stringResource(R.string.st_editor)) }
+                                }
                                 val control = when(page) { 1 -> ControlSet.TABS; 2 -> ControlSet.MINI; 6 -> ControlSet.TOOLS; else -> null }
                                 if (page == 6 && focus.isEmpty()) {
                                     Text(stringResource(R.string.playback),style = MaterialTheme.typography.titleMedium)
@@ -136,6 +141,14 @@ internal fun ScreenEditor(
                                 OutlinedButton(onClick = { AppSettingsStore.resetScreen(page) }) { Text(stringResource(R.string.sc_reset)) }
                             } else {
                                 var found = false
+                                val studioLabel = stringResource(R.string.st_editor)
+                                if (settingsMatch(query,studioLabel,other.getString(R.string.st_editor),
+                                        "конструктор плеера кнопки блоки свободный расположение сетка иконки player layout free grid buttons icons")) {
+                                    Button(onClick = { studioOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                                        Text(studioLabel)
+                                    }
+                                    found = true
+                                }
                                 groups.forEachIndexed { index, title ->
                                     val names = when(index) { 1 -> R.string.sc_tabs; 2 -> R.string.sc_small; 6 -> R.string.sc_tools; else -> null }
                                     if (settingsMatch(query, title, otherGroups[index],
@@ -152,8 +165,8 @@ internal fun ScreenEditor(
                                         val label = stringResource(o.label)
                                         if (settingsMatch(query,label,other.getString(o.label),o.name,
                                                 when (o) {
-                                                    ScreenOpt.THEME -> "тема плеера player theme"
-                                                    ScreenOpt.LYRICS -> "тема текста lyrics theme"
+                                                    ScreenOpt.THEME -> "тема плеера player theme midnight олед"
+                                                    ScreenOpt.LYRICS -> "тема текста lyrics theme midnight олед"
                                                     ScreenOpt.THICK -> "толщина линии шкалы progress thickness"
                                                     ScreenOpt.LINE -> "шкала времени полоса прогресса вид линии волна wave timeline"
                                                     ScreenOpt.KNOB -> "ползунок песни бегунок thumb slider"
@@ -180,6 +193,7 @@ internal fun ScreenEditor(
                                         val group = stringResource(sections[p.group])
                                         if (settingsMatch(query,label,other.getString(p.label),group,other.getString(sections[p.group]),p.name,
                                                 when (p) {
+                                                    Param.MODE -> "OLED олед Midnight"
                                                     Param.HEADING -> "заголовок плеера"
                                                     Param.SCROLL -> "бегущая строка marquee"
                                                     Param.GAP -> "интервалы"
@@ -220,6 +234,7 @@ internal fun ScreenEditor(
                 }
             }
         }
+        if (studioOpen) PlayerStudio(ui.screens) { studioOpen = false }
         advanced?.let { name ->
             val role = if (name.startsWith("role:")) PaintRole.valueOf(name.substringAfter(':')) else null
             DesignEditor(ui.design.encode(),ui.design,if (role == null) Param.valueOf(name) else Param.MODE,role) { advanced = null }
@@ -314,10 +329,10 @@ private fun ScreenValue(o: ScreenOpt) {
 }
 
 @Composable
-private fun OrderEditor(set: ControlSet) {
+internal fun OrderEditor(set: ControlSet, update: ((ControlOrder) -> Unit)? = null) {
     val data = screens[set]
     val names = stringResource(set.names).split(',')
-    fun save(order: ControlOrder) = AppSettingsStore.controls(set,order)
+    fun save(order: ControlOrder) = update?.invoke(order) ?: AppSettingsStore.controls(set,order)
     data.order.forEachIndexed { idx,id ->
         var distance by remember(set,id) { mutableFloatStateOf(0f) }
         val hint = stringResource(R.string.sc_move)

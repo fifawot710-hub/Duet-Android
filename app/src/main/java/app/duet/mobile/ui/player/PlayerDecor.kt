@@ -71,7 +71,7 @@ internal fun PlayerBackdrop(cover: String?) {
 }
 
 @Composable
-internal fun HeroCover(state: PlayerUiState, modifier: Modifier) {
+internal fun HeroCover(state: PlayerUiState, modifier: Modifier, exact: Boolean = false) {
     val layout = screens[ScreenOpt.LAYOUT]
     val vinyl = layout == 3
     val radius = when {
@@ -81,7 +81,7 @@ internal fun HeroCover(state: PlayerUiState, modifier: Modifier) {
     }
     val shape = RoundedCornerShape(radius)
     val ratio = screens[ScreenOpt.SIZE] / 100f
-    val size = when(layout) { 1 -> ratio * .53f; 2 -> 1f; else -> ratio }
+    val size = if (exact) 1f else when(layout) { 1 -> ratio * .53f; 2 -> 1f; else -> ratio }
     val reduced = design[Param.ECONOMY] == 1
     val glow = if (reduced) 0f else screens[ScreenOpt.GLOW]/100f
     val shade = when(screens[ScreenOpt.GLOWCOLOR]) { 1 -> gold; 2 -> blue; 3 -> mint; else -> sky }

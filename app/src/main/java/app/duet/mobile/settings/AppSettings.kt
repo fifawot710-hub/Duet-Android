@@ -558,6 +558,17 @@ internal object AppSettingsStore {
     suspend fun applyDesign(expected: ThemeDraft, next: ThemeDraft) {
         checkNotNull(dataStore).edit { ThemeHistory.commit(it, expected, next) }
     }
+    suspend fun applyStudio(expected: StudioDraft, draft: StudioDraft) {
+        checkNotNull(dataStore).edit { p ->
+            check(StudioDraft.from(ScreenPrefs.read(p)) == expected)
+            val raw = draft.layout.encode()
+            require(Studio.decode(raw) == draft.layout)
+            p[Studio.key] = raw
+            p[ControlSet.TRANSPORT.key] = draft.transport.encode()
+            p[ControlSet.TOOLS.key] = draft.tools.encode()
+        }
+    }
+
     fun screen(o: ScreenOpt, value: Int) = update { it[ScreenPrefs.key(o)] = value.coerceIn(o.min,o.max) }
     fun controls(set: ControlSet, order: ControlOrder) = update {
         val safe = set.read(order.encode())

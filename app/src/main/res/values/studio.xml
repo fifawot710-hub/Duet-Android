@@ -1,0 +1,36 @@
+<resources>
+    <string name="st_editor">Конструктор плеера</string>
+    <string name="st_simple">Простой</string>
+    <string name="st_free">Свободный</string>
+    <string name="st_blocks">Обложка,Название и исполнитель,Быстрые действия,Полоса прогресса,Управление музыкой,Текст · таймер · очередь</string>
+    <string name="st_parts">Обложка,Название и исполнитель,Полоса прогресса,Дизлайк,Лайк,Плейлист,Скачать,Волна,Поделиться,Эквалайзер,Сведения,Таймер,Ещё,Перемешать,Назад,Воспроизведение,Далее,Повтор,Текст,Очередь</string>
+    <string name="st_queue">Очередь</string>
+    <string name="st_lyrics">Текст песни</string>
+    <string name="st_override">В свободном режиме расположение, размер и видимость элементов задаёт конструктор. Настройки рядов относятся к простому режиму.</string>
+    <string name="st_hint">Удерживайте ≡ и перетаскивайте блоки. Порядок кнопок и значки — ниже.</string>
+    <string name="st_drag">Удерживайте и тяните. Красная рамка — занято. Бросьте на центр другой кнопки для обмена.</string>
+    <string name="st_undo">Отменить шаг</string>
+    <string name="st_redo">Повторить шаг</string>
+    <string name="st_reset">Сбросить</string>
+    <string name="st_reset_hint">Вернуть оба режима, порядок кнопок и значки к исходным настройкам?</string>
+    <string name="st_exit">Выйти без сохранения изменений?</string>
+    <string name="st_stay">Продолжить</string>
+    <string name="st_snap">Сетка и золотое сечение</string>
+    <string name="st_items">Элементы</string>
+    <string name="st_edit">Настроить</string>
+    <string name="st_show">Показать</string>
+    <string name="st_hide">Скрыть</string>
+    <string name="st_width">Ширина</string>
+    <string name="st_size">Размер</string>
+    <string name="st_choices">Значки плеера</string>
+    <string name="st_icon">Значок</string>
+    <string name="st_blocked">Не хватает места. Передвиньте или уменьшите соседний элемент.</string>
+    <string name="st_must">Этот элемент нельзя скрыть.</string>
+    <string name="st_adjust">Положение центра</string>
+    <string name="st_simple_order">Порядок блоков</string>
+    <string name="st_preview">Показать макет</string>
+    <string name="st_more">Скрытые действия доступны в меню «Ещё».</string>
+    <string name="st_drop">Выйти без сохранения</string>
+    <string name="st_finish">Готово</string>
+    <string name="st_fallback">Пример • доступность действий зависит от песни</string>
+</resources>
