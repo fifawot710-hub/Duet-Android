@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.settings
 
+import androidx.compose.foundation.relocation.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.duet.mobile.ui.theme.*
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -159,12 +162,23 @@ internal fun SettingsScreen(
     onPlaySamples: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
+    var target by rememberSaveable { mutableStateOf("") }
+    val results = rememberSaveable { mutableStateOf("") }
+    val reopen = rememberSaveable { mutableStateOf(false) }
+    CompositionLocalProvider(LocalSectionTarget provides target) {
     when (section) {
         null -> SettingsHome(
             connected = connected,
             offlineActive = appSettings.offlineMode,
             diagnosticsUnlocked = appSettings.diagnosticsUnlocked,
-            onSelect = onSelectSection
+            results = results,
+            reopen = reopen,
+            onMatch = { page, name ->
+                target = name
+                reopen.value = true
+                onSelectSection(page)
+            },
+            onSelect = { target = ""; onSelectSection(it) }
         )
         SettingsSection.ACCOUNTS -> SettingsSubPage(
             title = stringResource(section.titleId),
@@ -237,7 +251,10 @@ internal fun SettingsScreen(
             )
         }
     }
+    }
 }
+
+private val LocalSectionTarget = compositionLocalOf { "" }
 
 @Composable
 private fun localizedSize(bytes: Long): String {
@@ -251,6 +268,9 @@ private fun SettingsHome(
     connected: Set<Source>,
     offlineActive: Boolean,
     diagnosticsUnlocked: Boolean,
+    results: MutableState<String>,
+    reopen: MutableState<Boolean>,
+    onMatch: (SettingsSection, String) -> Unit,
     onSelect: (SettingsSection) -> Unit
 ) {
     val downloads by DownloadManager.state.collectAsStateWithLifecycle()
@@ -272,10 +292,11 @@ private fun SettingsHome(
             text = stringResource(R.string.nav_settings),
             fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFFF6F4FC),
+            color = ink,
             modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
         )
 
+        ScreenEditor(onMatch, diagnosticsUnlocked,results,reopen)
         SettingsMenuCard(
             icon = Icons.Default.AccountCircle,
             title = stringResource(SettingsSection.ACCOUNTS.titleId),
@@ -285,7 +306,7 @@ private fun SettingsHome(
         SettingsMenuCard(
             icon = PlayerIcons.Palette,
             title = stringResource(SettingsSection.APPEARANCE.titleId),
-            subtitle = stringResource(R.string.appearance_hint),
+            subtitle = stringResource(R.string.sc_quick),
             onClick = { onSelect(SettingsSection.APPEARANCE) }
         )
         SettingsMenuCard(
@@ -339,7 +360,7 @@ private fun SettingsMenuCard(
             .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = panel,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+        border = BorderStroke(1.dp, ink.copy(alpha = 0.06f))
     ) {
         Row(
             modifier = Modifier
@@ -368,7 +389,7 @@ private fun SettingsMenuCard(
             ) {
                 Text(
                     text = title,
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -413,12 +434,12 @@ private fun SettingsSubPage(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.back_settings),
-                    tint = Color(0xFFF6F4FC)
+                    tint = ink
                 )
             }
             Text(
                 text = title,
-                color = Color(0xFFF6F4FC),
+                color = ink,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -467,7 +488,7 @@ private fun AccountsSettingsContent(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(message, color = Color(0xFFF6F4FC), fontSize = 14.sp)
+            Text(message, color = ink, fontSize = 14.sp)
             OutlinedButton(
                 enabled = !busy,
                 onClick = Sources::retryPreparation,
@@ -492,7 +513,7 @@ private fun AccountsSettingsContent(
             else -> "Не подключён"
         }
         val statusColor = when {
-            connection.connected -> Color(0xFF4ADE80)
+            connection.connected -> mint
             connection.error != null -> gold
             else -> sub
         }
@@ -518,7 +539,7 @@ private fun AccountsSettingsContent(
                             text = "${service.label} Музыка",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -594,7 +615,7 @@ private fun AccountsSettingsContent(
                     ) {
                         Text(
                             text = "Избранное: ${trackCountLabel(trackCount)}",
-                            color = Color(0xFFE6E4F0),
+                            color = ink,
                             fontSize = 13.sp
                         )
                         if (unavailableCount > 0) {
@@ -807,7 +828,7 @@ private fun AppSettingsContent(
     SettingsSectionCard(title = "Поведение и интерфейс") {
         Text(
             text = "Клик по плееру в шторке уведомлений",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -832,11 +853,11 @@ private fun AppSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
             text = "Стартовая вкладка при запуске",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -844,8 +865,9 @@ private fun AppSettingsContent(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StartTab.entries.forEach { option ->
-                val selected = settings.startTab == option
+            val shown = screens[app.duet.mobile.settings.ControlSet.TABS].shown
+            StartTab.entries.filter { it.index in shown }.forEach { option ->
+                val selected = screens.start(settings.startTab.index) == option.index
                 FilterChip(
                     selected = selected,
                     onClick = { AppSettingsStore.setStartTab(option) },
@@ -856,7 +878,7 @@ private fun AppSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -865,7 +887,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Не выключать экран в плеере",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -888,7 +910,7 @@ private fun AppSettingsContent(
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!notificationsAllowed) {
-                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -940,7 +962,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Свайп трека вправо → Играть следующим",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -957,7 +979,7 @@ private fun AppSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -966,7 +988,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Свайп трека влево → В конец очереди",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -983,7 +1005,7 @@ private fun AppSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -992,7 +1014,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Свайп обложки влево → Следующий трек",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1009,7 +1031,7 @@ private fun AppSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1018,7 +1040,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Свайп обложки вправо → Предыдущий трек",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1045,7 +1067,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Заменять зацензуренные треки",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1072,7 +1094,7 @@ private fun AppSettingsContent(
         ) {
             Text(
                 text = "В базе: ${trackCountLabel(uncensor.trackCount)}",
-                color = Color(0xFFE6E4F0),
+                color = ink,
                 fontSize = 13.sp
             )
             Text(
@@ -1125,7 +1147,7 @@ private fun AppSettingsContent(
     SettingsSectionCard(title = "Синхронизация") {
         Text(
             text = "Автопроверка избранного при открытии",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -1160,7 +1182,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = "Кэш обложек",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1215,7 +1237,7 @@ private fun AppSettingsContent(
             modifier = Modifier.padding(top = 4.dp)
         )
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1224,7 +1246,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = "История поиска",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1244,7 +1266,7 @@ private fun AppSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1253,7 +1275,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "История прослушиваний",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1289,7 +1311,7 @@ private fun AppSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Проверять обновления автоматически",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1336,7 +1358,7 @@ private fun AppSettingsContent(
                     if (st.release.notes.isNotBlank()) {
                         Text(
                             text = st.release.notes.take(360),
-                            color = Color(0xFFE6E4F0),
+                            color = ink,
                             fontSize = 12.sp,
                             lineHeight = 17.sp
                         )
@@ -1377,7 +1399,7 @@ private fun AppSettingsContent(
                     }
                     Text(
                         text = "Скачиваем ${st.release.versionName}: $progressText",
-                        color = Color(0xFFF6F4FC),
+                        color = ink,
                         fontSize = 13.sp
                     )
                     val p = st.progress
@@ -1408,7 +1430,7 @@ private fun AppSettingsContent(
             is UpdateUiState.UpToDate -> {
                 Text(
                     text = "Установлена последняя версия (${BuildConfig.VERSION_NAME})",
-                    color = Color(0xFF8BE2A8),
+                    color = mint,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
@@ -1446,7 +1468,7 @@ private fun AppSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Column(
             modifier = Modifier
@@ -1475,7 +1497,7 @@ private fun AppSettingsContent(
         ) {
             Text(
                 text = "Дуэт · версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
-                color = Color(0xFFF6F4FC),
+                color = ink,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -1504,7 +1526,7 @@ private fun AppSettingsContent(
                 TextButton(onClick = {
                     confirmClearHistoryOpen = false
                     onClearPlayHistory()
-                }) { Text("Очистить", color = Color(0xFFFF7A90)) }
+                }) { Text("Очистить", color = alertInk) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistoryOpen = false }) { Text("Отмена") }
@@ -1597,7 +1619,7 @@ private fun PlaybackSettingsContent(
     SettingsSectionCard(title = "Качество звука") {
         Text(
             text = "Битрейт Яндекс Музыки",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -1636,7 +1658,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Выравнивать громкость",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1679,7 +1701,7 @@ private fun PlaybackSettingsContent(
                 }
             }
 
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
             var balanceDraft by remember { mutableStateOf<Float?>(null) }
             val balance = balanceDraft ?: settings.vkBalanceDb
@@ -1689,7 +1711,7 @@ private fun PlaybackSettingsContent(
             ) {
                 Text(
                     text = "Баланс громкости VK: ${formatDb(balance)}",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f)
@@ -1718,106 +1740,13 @@ private fun PlaybackSettingsContent(
     }
 
     // 2. Эквалайзер (5 полос)
-    SettingsSectionCard(title = "Эквалайзер (5 полос)") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = "Включить эквалайзер",
-                    color = Color(0xFFF6F4FC),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Встроенный лимитер защищает от хрипов. В выключенном состоянии не тратит батарею.",
-                    color = sub,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp
-                )
-            }
-            Switch(
-                checked = settings.eqEnabled,
-                onCheckedChange = { AppSettingsStore.setEqEnabled(it) }
-            )
-        }
-
-        if (settings.eqEnabled) {
-            Text(
-                text = "Пресеты",
-                color = sub,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 10.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 4.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EqPreset.entries.forEach { preset ->
-                    val selected = settings.eqPreset == preset
-                    FilterChip(
-                        selected = selected,
-                        onClick = { AppSettingsStore.setEqPreset(preset) },
-                        label = { Text(preset.label, color = if (selected) paper else sky) },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
-                    )
-                }
-            }
-
-            EQ_BAND_LABELS.forEachIndexed { idx, freqLabel ->
-                var draft by remember(idx) { mutableStateOf<Float?>(null) }
-                val value = draft ?: settings.eqBandsDb.getOrElse(idx) { 0f }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = freqLabel,
-                        color = Color(0xFFE6E4F0),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.width(64.dp)
-                    )
-                    Slider(
-                        state = controlledSliderState(value, -10f..10f, 39),
-                        onValueChange = { draft = it },
-                        onValueChangeFinished = {
-                            draft?.let { AppSettingsStore.setEqBandDb(idx, it) }
-                            draft = null
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatDb(value),
-                        color = if (kotlin.math.abs(value) > 0.05f) sky else sub,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(56.dp),
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (settings.eqPreset != EqPreset.FLAT) {
-                OutlinedButton(
-                    onClick = { AppSettingsStore.setEqPreset(EqPreset.FLAT) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp)
-                ) {
-                    Text("Выровнять в 0 дБ")
-                }
-            }
-        }
-    }
+    EqualizerCard(settings)
 
     // 3. Переходы и скорость
     SettingsSectionCard(title = "Переходы и скорость") {
         Text(
             text = "Мягкий переход между треками",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -1851,11 +1780,11 @@ private fun PlaybackSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
             text = "Скорость воспроизведения",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -1878,7 +1807,7 @@ private fun PlaybackSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1887,7 +1816,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Пропуск тишины",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1908,7 +1837,7 @@ private fun PlaybackSettingsContent(
     SettingsSectionCard(title = "Текст песни") {
         Text(
             text = "Автопрокрутка к текущей строчке",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
@@ -1937,7 +1866,7 @@ private fun PlaybackSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1946,7 +1875,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Не гасить экран на тексте песни",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1973,7 +1902,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Автоплей похожих треков",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1990,7 +1919,7 @@ private fun PlaybackSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1999,7 +1928,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Скрывать дубликаты в «Избранном»",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -2036,7 +1965,7 @@ private fun PlaybackSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2045,7 +1974,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Автоподмена недоступных треков",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -2062,7 +1991,7 @@ private fun PlaybackSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2071,7 +2000,7 @@ private fun PlaybackSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Пауза при отключении наушников",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -2088,11 +2017,11 @@ private fun PlaybackSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
             text = "О настройке «Меньше ИИ» в Яндексе",
-            color = Color(0xFFE6E4F0),
+            color = ink,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium
         )
@@ -2176,7 +2105,7 @@ private fun DiagnosticsSettingsContent(
         DiagRow(
             label = "Audio Offload",
             value = if (audio.offloadEnabled) "Вкл (аппаратный DSP)" else "Выкл (программный)",
-            valueColor = if (audio.offloadEnabled) Color(0xFF4ADE80) else gold
+            valueColor = if (audio.offloadEnabled) mint else gold
         )
         DiagRow("Эффекты", "${audio.effectEngine} (session ${audio.audioSessionId})")
         val r128Text = if (audio.r128Lufs != null && audio.r128TruePeak != null) {
@@ -2308,7 +2237,7 @@ private fun DiagnosticsSettingsContent(
                 events.asReversed().take(25).forEach { ev ->
                     Text(
                         text = "${formatEventTime(ev.timestampMs)} [${ev.tag}] ${ev.message}",
-                        color = Color(0xFFDCD9EA),
+                        color = ink,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         fontFamily = FontFamily.Monospace
@@ -2330,7 +2259,7 @@ private fun DiagnosticsSettingsContent(
 private fun DiagRow(
     label: String,
     value: String,
-    valueColor: Color = Color(0xFFE6E4F0)
+    valueColor: Color = ink
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -2359,10 +2288,18 @@ private fun SettingsSectionCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val highlighted = LocalSectionTarget.current == title
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(highlighted) {
+        if (highlighted) {
+            withFrameNanos { }
+            requester.bringIntoView()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(panel, rounded)
+            .background(if (highlighted) LocalDuetColors.current.selected else panel, rounded)
             .padding(16.dp)
     ) {
         Text(
@@ -2370,8 +2307,106 @@ private fun SettingsSectionCard(
             color = sky,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(bottom = 10.dp)
+            modifier = Modifier.bringIntoViewRequester(requester).padding(bottom = 10.dp)
         )
         content()
+    }
+}
+
+@Composable
+internal fun EqualizerCard(settings: AppSettings) {
+    SettingsSectionCard(title = "Эквалайзер (5 полос)") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = "Включить эквалайзер",
+                    color = ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Встроенный лимитер защищает от хрипов. В выключенном состоянии не тратит батарею.",
+                    color = sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Switch(
+                checked = settings.eqEnabled,
+                onCheckedChange = { AppSettingsStore.setEqEnabled(it) }
+            )
+        }
+
+        if (settings.eqEnabled) {
+            Text(
+                text = "Пресеты",
+                color = sub,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EqPreset.entries.forEach { preset ->
+                    val selected = settings.eqPreset == preset
+                    FilterChip(
+                        selected = selected,
+                        onClick = { AppSettingsStore.setEqPreset(preset) },
+                        label = { Text(preset.label, color = if (selected) paper else sky) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
+                    )
+                }
+            }
+
+            EQ_BAND_LABELS.forEachIndexed { idx, freqLabel ->
+                var draft by remember(idx) { mutableStateOf<Float?>(null) }
+                val value = draft ?: settings.eqBandsDb.getOrElse(idx) { 0f }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = freqLabel,
+                        color = ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.width(64.dp)
+                    )
+                    Slider(
+                        state = controlledSliderState(value, -10f..10f, 39),
+                        onValueChange = { draft = it },
+                        onValueChangeFinished = {
+                            draft?.let { AppSettingsStore.setEqBandDb(idx, it) }
+                            draft = null
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = formatDb(value),
+                        color = if (kotlin.math.abs(value) > 0.05f) sky else sub,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(56.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (settings.eqPreset != EqPreset.FLAT) {
+                OutlinedButton(
+                    onClick = { AppSettingsStore.setEqPreset(EqPreset.FLAT) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp)
+                ) {
+                    Text("Выровнять в 0 дБ")
+                }
+            }
+        }
     }
 }

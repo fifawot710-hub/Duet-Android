@@ -44,11 +44,12 @@ internal enum class NotificationTapAction(val label: String, val description: St
 internal enum class StartTab(val index: Int, val label: String) {
     FAVORITES(1, "Избранное"),
     WAVE(0, "Волна"),
-    SEARCH(2, "Поиск");
+    SEARCH(2, "Поиск"),
+    SETTINGS(3, "Настройки"), PLAYLISTS(4, "Плейлисты"), HISTORY(5, "История"), DOWNLOADS(6, "Загрузки");
 
     companion object {
         fun fromName(raw: String?): StartTab =
-            entries.firstOrNull { it.name == raw } ?: FAVORITES
+            entries.firstOrNull { it.name == raw || it.index.toString() == raw } ?: FAVORITES
     }
 }
 
@@ -356,6 +357,7 @@ internal object AppSettingsStore {
                     }
                     _interface.value = InterfaceSettings(
                         design = ThemeHistory.read(prefs),
+                        screens = ScreenPrefs.read(prefs),
                         previous = ThemeHistory.previous(prefs),
                         appearance = AppearancePrefs.read(prefs),
                         previewLook = AppearancePrefs.preview(prefs),
@@ -550,6 +552,24 @@ internal object AppSettingsStore {
 
     suspend fun applyDesign(expected: ThemeDraft, next: ThemeDraft) {
         checkNotNull(dataStore).edit { ThemeHistory.commit(it, expected, next) }
+    }
+    fun screen(o: ScreenOpt, value: Int) = update { it[ScreenPrefs.key(o)] = value.coerceIn(o.min,o.max) }
+    fun controls(set: ControlSet, order: ControlOrder) = update { it[set.key] = set.read(order.encode()).encode() }
+    fun freeze(rgb: Int?) = update {
+        if (rgb == null) it.remove(ScreenPrefs.freeze) else it[ScreenPrefs.freeze] = rgb and 0xffffff
+    }
+    fun resetScreen(group: Int) = update { p ->
+        ScreenOpt.entries.filter { it.group == group }.forEach { p.remove(ScreenPrefs.key(it)) }
+        when (group) {
+            1 -> p.remove(ControlSet.TABS.key)
+            2 -> p.remove(ControlSet.MINI.key)
+            3 -> p.remove(ScreenPrefs.freeze)
+            6 -> {
+                p.remove(ControlSet.TOOLS.key)
+                p.remove(ControlSet.TRANSPORT.key)
+            }
+            else -> Unit
+        }
     }
     fun setLanguage(value: AppLanguage) = update { AppearancePrefs.setLanguage(it, value) }
     fun setAppearance(value: Appearance) = update { AppearancePrefs.write(it, value) }

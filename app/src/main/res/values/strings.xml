@@ -13,7 +13,6 @@
     <string name="both_connected">Яндекс и VK подключены</string>
     <string name="ya_connected">Подключён Яндекс · VK не подключён</string>
     <string name="vk_connected">Подключён VK · Яндекс не подключён</string>
-    <string name="appearance_hint">Сравнение тем и язык приложения</string>
     <string name="app_hint">Шторка, расцензуривание, кэш, синхронизация</string>
     <string name="playback_hint">Эквалайзер, выравнивание, переход, скорость</string>
     <string name="offline_hint">Оффлайн-режим, Music/Duet и локальные папки</string>

@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.ui.theme.*
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,7 +55,7 @@ internal fun CoverArt(
             .then(if (size > 0.dp) Modifier.size(size) else Modifier)
             .clip(shape)
             .alpha(if (enabled) 1f else 0.4f)
-            .background((source?.tint ?: Color(0xFFB7ADF9)).copy(alpha = 0.14f))
+            .background((source?.tint ?: sky).copy(alpha = 0.14f))
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
         contentAlignment = Alignment.Center
     ) {
@@ -96,7 +97,7 @@ internal fun CoverArt(
             }
             Text(
                 badgeText,
-                color = source?.tint ?: Color(0xFFB7ADF9),
+                color = source?.tint ?: sky,
                 fontWeight = FontWeight.Bold,
                 fontSize = if (isLarge) 48.sp else 16.sp
             )

@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.wave
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -143,7 +144,7 @@ internal fun WaveScreen(
                         val isTrackWave = playerState.waveActive && !playerState.waveSeedLabel.isNullOrBlank()
                         Text(
                             text = if (isTrackWave) "Волна по треку" else "Моя волна",
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -186,7 +187,7 @@ internal fun WaveScreen(
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(
                                 text = playerState.currentTitle.ifBlank { "Без названия" },
-                                color = Color(0xFFF6F4FC),
+                                color = ink,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -271,7 +272,7 @@ internal fun WaveScreen(
                                 Icon(
                                     imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
                                     contentDescription = null,
-                                    tint = if (liked) Color(0xFFFF5C8A) else Color(0xFFF6F4FC),
+                                    tint = if (liked) LocalPaint.current?.get(app.duet.mobile.settings.PaintRole.LIKE) ?: sky else ink,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -283,7 +284,7 @@ internal fun WaveScreen(
                                 .size(48.dp)
                                 .semantics { contentDescription = "Следующий трек" }
                         ) {
-                            Icon(PlayerIcons.SkipNext, null, tint = Color(0xFFF6F4FC), modifier = Modifier.size(24.dp))
+                            Icon(PlayerIcons.SkipNext, null, tint = ink, modifier = Modifier.size(24.dp))
                         }
                     }
                 }
@@ -331,7 +332,7 @@ internal fun WaveScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (selectedMode == WaveMode.ALL) "Настройки волны (Яндекс)" else "Настройки волны",
-                        color = Color(0xFFF6F4FC),
+                        color = ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
@@ -372,7 +373,7 @@ internal fun WaveScreen(
                                         selected = picked,
                                         enabled = !tuningState.saving,
                                         onClick = { if (!picked) onSelectTuning(group.key, option.id) },
-                                        label = { Text(option.label, color = if (picked) paper else Color(0xFFF6F4FC)) },
+                                        label = { Text(option.label, color = if (picked) paper else ink) },
                                         shape = CircleShape,
                                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky),
                                         border = BorderStroke(1.dp, if (picked) sky else sub.copy(alpha = 0.3f))
@@ -405,7 +406,7 @@ internal fun WaveScreen(
             item(key = "wave-upcoming-header") {
                 Text(
                     text = "Сейчас и далее в волне",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 4.dp)
@@ -446,7 +447,7 @@ internal fun WaveScreen(
                         val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Без названия" }
                         Text(
                             text = if (isCurrent) "▶ $title" else title,
-                            color = if (isCurrent) sky else Color(0xFFF6F4FC),
+                            color = if (isCurrent) sky else ink,
                             fontSize = 14.sp,
                             fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
@@ -470,7 +471,7 @@ internal fun WaveScreen(
                             Icon(
                                 imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
                                 contentDescription = null,
-                                tint = if (liked) Color(0xFFFF5C8A) else sub,
+                                tint = if (liked) LocalPaint.current?.get(app.duet.mobile.settings.PaintRole.LIKE) ?: sky else sub,
                                 modifier = Modifier.size(22.dp)
                             )
                         }

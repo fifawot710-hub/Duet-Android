@@ -1,5 +1,6 @@
 package app.duet.mobile.ui
 
+import app.duet.mobile.ui.theme.*
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,10 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -83,7 +80,7 @@ import app.duet.mobile.ui.theme.gold
 import app.duet.mobile.ui.theme.mint
 import app.duet.mobile.ui.theme.panel
 import app.duet.mobile.ui.theme.DuetResources
-import app.duet.mobile.ui.theme.LegacyDuetTheme
+import app.duet.mobile.settings.*
 import app.duet.mobile.R
 import androidx.compose.ui.res.stringResource
 import app.duet.mobile.ui.theme.paper
@@ -141,19 +138,29 @@ fun Duet(
         }
     }
 
+    val interfacePrefs by AppSettingsStore.interfaceSettings.collectAsStateWithLifecycle()
+    val nav = interfacePrefs.screens
+    val startId = nav.start(appSettings.startTab.index)
     // Cold launch respects the user's configured start tab (default "Избранное", index 1).
     var tab by rememberSaveable { mutableIntStateOf(appSettings.startTab.index) }
     var startTabApplied by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(settingsLoaded) {
-        if (settingsLoaded && !startTabApplied) {
-            tab = appSettings.startTab.index
-            startTabApplied = true
-        }
+    val activeTab = when(tab) {
+        4, 5 -> TAB_FAVORITES
+        6 -> TAB_SETTINGS
+        else -> tab.coerceIn(TAB_WAVE, TAB_SETTINGS)
     }
-    val activeTab = tab.coerceIn(TAB_WAVE, TAB_SETTINGS)
     var favoritesSection by rememberSaveable { mutableIntStateOf(0) } // 0 = Треки, 1 = Плейлисты
     var playlistFilter by rememberSaveable { mutableStateOf<Source?>(null) }
     var settingsSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    fun navigate(id: Int) {
+        tab = id
+        favoritesSection = when(id) { 4 -> 1; 5 -> 2; else -> 0 }
+        settingsSection = if (id == 6) SettingsSection.OFFLINE else null
+        startTabApplied = true
+    }
+    LaunchedEffect(settingsLoaded) {
+        if (settingsLoaded && !startTabApplied) navigate(startId)
+    }
     var detail by rememberSaveable(stateSaver = detailSaver) { mutableStateOf<CollectionDetail?>(null) }
     var playlistPickerTrack by rememberSaveable(stateSaver = pickerSaver) { mutableStateOf<Track?>(null) }
     var playerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -509,8 +516,9 @@ fun Duet(
         }
     }
 
-    DuetShell {
-        Surface(Modifier.fillMaxSize()) {
+    DuetShell(playerState.currentCoverUrl) {
+        if (!playerExpanded || !playerState.hasQueue || signing != null) SystemBarInk()
+        Surface(Modifier.fillMaxSize(), color = paper, contentColor = ink) {
             Box(Modifier.fillMaxSize()) {
                 val pending = signing
                 val activeDetail = detail
@@ -519,11 +527,12 @@ fun Duet(
                         SignInPage(pending) { Sources.signing.compareAndSet(pending, null) }
                     } else {
                         BackHandler(enabled = !playerExpanded && activeDetail == null) {
-                            val rootTab = appSettings.startTab.index.coerceIn(TAB_WAVE, TAB_SEARCH)
+                            val rootTab = startId
                             when {
-                                activeTab == TAB_SETTINGS && settingsSection != null -> settingsSection = null
-                                activeTab != rootTab -> tab = rootTab
-                                activeTab == TAB_FAVORITES && favoritesSection != 0 -> favoritesSection = 0
+                                tab == 6 && tab != rootTab -> navigate(rootTab)
+                                activeTab == TAB_SETTINGS && settingsSection != null && tab != 6 -> settingsSection = null
+                                tab != rootTab -> navigate(rootTab)
+                                tab == TAB_FAVORITES && favoritesSection != 0 -> favoritesSection = 0
                                 activeTab == TAB_FAVORITES && query.isNotEmpty() -> query = ""
                                 activeTab == TAB_FAVORITES && filter != null -> filter = null
                                 else -> {
@@ -598,7 +607,7 @@ fun Duet(
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 text = "Доступен Дуэт ${availableRelease.versionName}",
-                                                color = Color(0xFFF6F4FC),
+                                                color = ink,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -700,7 +709,7 @@ fun Duet(
                                                             val selected = favoritesSection == idx
                                                             FilterChip(
                                                                 selected = selected,
-                                                                onClick = { favoritesSection = idx },
+                                                                onClick = { favoritesSection = idx; tab = TAB_FAVORITES },
                                                                 label = {
                                                                     val suffix = if (count > 0) "  $count" else ""
                                                                     Text(label + suffix, color = if (selected) paper else sky)
@@ -894,7 +903,7 @@ fun Duet(
 
                                     else -> SettingsScreen(
                                         section = settingsSection,
-                                        onSelectSection = { settingsSection = it },
+                                        onSelectSection = { if (tab == 6 && it == null) navigate(TAB_SETTINGS) else settingsSection = it },
                                         library = library,
                                         playlistsState = playlistsState,
                                         appSettings = appSettings,
@@ -925,58 +934,30 @@ fun Duet(
 
                         AnimatedVisibility(
                             visible = playerState.hasQueue,
-                            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                            enter = design.panelEnter(),
+                            exit = design.panelExit()
                         ) {
-                            MiniPlayer(
+                            PlayerTheme { MiniPlayer(
                                 state = playerState,
                                 player = player,
                                 onExpand = { playerExpanded = true }
-                            )
+                            ) }
                         }
 
-                        val labels = listOf(
-                            stringResource(R.string.nav_wave), stringResource(R.string.nav_library),
-                            stringResource(R.string.nav_search), stringResource(R.string.nav_settings)
-                        )
-                        val icons = listOf(
-                            PlayerIcons.Wave,
-                            Icons.Default.Favorite,
-                            Icons.Default.Search,
-                            Icons.Default.Settings
-                        )
-                        NavigationBar(containerColor = Color(0xFF171821), windowInsets = WindowInsets(0)) {
-                            labels.forEachIndexed { i, name ->
-                                NavigationBarItem(
-                                    selected = activeTab == i,
-                                    onClick = {
-                                        startTabApplied = true
-                                        detail = null
-                                        if (i != TAB_SETTINGS || activeTab == TAB_SETTINGS) {
-                                            settingsSection = null
-                                        }
-                                        tab = i
-                                    },
-                                    icon = { Icon(icons[i], null) },
-                                    label = { Text(name, maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        indicatorColor = sky.copy(alpha = .2f),
-                                        selectedIconColor = sky,
-                                        unselectedIconColor = sub
-                                    )
-                                )
-                            }
+                        ScreenNavigation(tab, favoritesSection) { id ->
+                            detail = null
+                            navigate(id)
                         }
                     }
                 }
 
                 AnimatedVisibility(
                     visible = playerExpanded && playerState.hasQueue && pending == null,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    enter = design.panelEnter(),
+                    exit = design.panelExit(),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    FullPlayer(
+                    PlayerTheme { FullPlayer(
                         state = playerState,
                         player = player,
                         connected = connected,
@@ -998,7 +979,7 @@ fun Duet(
                         swipeCoverPrev = appSettings.swipeCoverPrev,
                         keepScreenOn = appSettings.keepScreenOnInPlayer,
                         onCollapse = { playerExpanded = false }
-                    )
+                    ) }
                 }
 
                 playlistPickerTrack?.let { pickTrack ->
@@ -1030,7 +1011,7 @@ fun Duet(
 }
 
 @Composable
-private fun DuetShell(content: @Composable () -> Unit) {
+private fun DuetShell(cover: String?, content: @Composable () -> Unit) {
     val ui by AppSettingsStore.interfaceSettings.collectAsStateWithLifecycle()
-    DuetResources(ui.language) { LegacyDuetTheme(content) }
+    DuetResources(ui.language) { LiveTheme(ui, cover, content) }
 }

@@ -77,7 +77,7 @@ internal fun ColorTools(d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> U
 }
 
 @Composable
-private fun ColorRow(name: String, rgb: Int, click: () -> Unit, reset: () -> Unit) {
+internal fun ColorRow(name: String, rgb: Int, click: () -> Unit, reset: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(onClick = click).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,7 +90,7 @@ private fun ColorRow(name: String, rgb: Int, click: () -> Unit, reset: () -> Uni
 }
 
 @Composable
-private fun ColorPicker(name: String, initial: Int, dismiss: () -> Unit, choose: (Int) -> Unit) {
+internal fun ColorPicker(name: String, initial: Int, dismiss: () -> Unit, choose: (Int) -> Unit) {
     var raw by rememberSaveable { mutableStateOf(initial.hex()) }
     var mode by rememberSaveable { mutableIntStateOf(0) }
     val rgb = raw.toIntOrNull(16)?.takeIf { raw.length == 6 }

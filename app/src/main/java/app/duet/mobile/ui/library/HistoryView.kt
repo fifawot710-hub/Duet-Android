@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.library
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -118,7 +119,7 @@ internal fun HistoryView(
                     ) {
                         Text(
                             text = "Статистика",
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
@@ -167,7 +168,7 @@ internal fun HistoryView(
                                     .fillMaxWidth()
                                     .height(7.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .background(ink.copy(alpha = 0.08f))
                             ) {
                                 if (stats.yandexPlays > 0) {
                                     Box(
@@ -264,7 +265,7 @@ internal fun HistoryView(
                                         Column(Modifier.weight(1f)) {
                                             Text(
                                                 text = item.track.title,
-                                                color = Color(0xFFF6F4FC),
+                                                color = ink,
                                                 fontSize = 13.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -305,7 +306,7 @@ internal fun HistoryView(
                                         )
                                         Text(
                                             text = art.name,
-                                            color = Color(0xFFF6F4FC),
+                                            color = ink,
                                             fontSize = 13.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -323,7 +324,7 @@ internal fun HistoryView(
             item(key = "history-list-header") {
                 Text(
                     text = "Недавно прослушано",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
@@ -344,7 +345,7 @@ internal fun HistoryView(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "История пока пуста",
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -410,7 +411,7 @@ internal fun HistoryView(
                         }
                         Text(
                             text = prefix + track.title,
-                            color = if (isCurrent) sky else if (canPlay) Color(0xFFF6F4FC) else sub,
+                            color = if (isCurrent) sky else if (canPlay) ink else sub,
                             fontSize = 14.sp,
                             fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
@@ -441,7 +442,7 @@ internal fun HistoryView(
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             if (canPlay) {
                                 DropdownMenuItem(
                                     text = { Text("Играть следующим") },
@@ -512,10 +513,10 @@ internal fun HistoryView(
 private fun StatPill(label: String, value: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+            .background(ink.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Text(value, color = Color(0xFFF6F4FC), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(label, color = sub, fontSize = 12.sp)
     }
 }

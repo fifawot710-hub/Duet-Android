@@ -1,5 +1,13 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.settings.*
+import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.ui.settings.sampleMarquee
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.res.stringResource
+import app.duet.mobile.R
+import app.duet.mobile.ui.theme.*
 import app.duet.mobile.ui.components.controlledSliderState
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Bundle
@@ -8,12 +16,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Info
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.duet.mobile.ui.settings.EqualizerCard
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -108,9 +113,40 @@ internal fun FullPlayer(
         }
     }
 
+    val layout = screens[ScreenOpt.LAYOUT]
+    val transport = screens[ControlSet.TRANSPORT]
+    val currentTrack = state.currentAsTrack()
     var queueOpen by rememberSaveable { mutableStateOf(false) }
-    var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsOpen by rememberSaveable(layout) { mutableStateOf(layout == 5) }
+    val double = screens[ScreenOpt.DOUBLE]
+    val hold = screens[ScreenOpt.HOLD]
+    fun gesture(action: Int) {
+        when (action) {
+            1 -> if (currentTrack != null && !offlineActive && currentTrack.source in connected &&
+                currentTrack.key !in likeBusy && currentTrack.source.isOnlineService) onToggleLike(currentTrack)
+            2 -> queueOpen = true
+            3 -> lyricsOpen = true
+        }
+    }
+    if (!lyricsOpen) SystemBarInk()
     var sleepDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var equalizer by rememberSaveable { mutableStateOf(false) }
+    var details by remember(currentTrack?.key) { mutableStateOf(false) }
+    ActionSheet(equalizer, { equalizer = false }) {
+        val settings by AppSettingsStore.state.collectAsStateWithLifecycle()
+        Column(Modifier.padding(16.dp)) { EqualizerCard(settings) }
+    }
+    if (details && currentTrack != null) {
+        ActionSheet(true, { details = false }) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(currentTrack.title, style = MaterialTheme.typography.titleLarge)
+                if (currentTrack.artist.isNotBlank()) Text(currentTrack.artist)
+                Text(currentTrack.source.label + " · " + clock(state.duration.coerceAtLeast(0L)), color = sub)
+            }
+        }
+    }
+    val up = screens[ScreenOpt.HEADER_UP]
+    val down = screens[ScreenOpt.HEADER_DOWN]
     var dismissDrag by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
@@ -158,6 +194,11 @@ internal fun FullPlayer(
             modifier = Modifier.fillMaxSize(),
             color = paper
         ) {
+            Box(Modifier.fillMaxSize().background(paper).systemBarsPadding()) {
+                PlayerBackdrop(state.currentCoverUrl)
+            }
+            val decorated = screens[ScreenOpt.BG] != 0 || layout == 2
+            val plate = if (decorated) Modifier.background(panel,rounded).padding(8.dp) else Modifier
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -169,20 +210,25 @@ internal fun FullPlayer(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(onCollapse) {
+                        .then(plate).pointerInput(up, down, onCollapse) {
+                            if (up == 0 && down == 0) return@pointerInput
                             detectVerticalDragGestures(
                                 onDragStart = { dismissDrag = 0f },
-                                onDragEnd = { dismissDrag = 0f },
-                                onDragCancel = { dismissDrag = 0f }
-                            ) { _, dragAmount ->
-                                if (dragAmount > 0f) {
-                                    dismissDrag += dragAmount
-                                    if (dismissDrag >= dismissThresholdPx) {
-                                        dismissDrag = 0f
-                                        onCollapse()
+                                onDragEnd = {
+                                    val action = when {
+                                        dismissDrag >= dismissThresholdPx -> down
+                                        dismissDrag <= -dismissThresholdPx -> up
+                                        else -> 0
                                     }
-                                }
-                            }
+                                    dismissDrag = 0f
+                                    when (action) {
+                                        1 -> onCollapse()
+                                        2 -> queueOpen = true
+                                        3 -> lyricsOpen = true
+                                    }
+                                },
+                                onDragCancel = { dismissDrag = 0f }
+                            ) { _, amount -> dismissDrag += amount }
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -203,7 +249,7 @@ internal fun FullPlayer(
                             Icon(
                                 imageVector = PlayerIcons.ExpandMore,
                                 contentDescription = "Свернуть плеер",
-                                tint = Color(0xFFF6F4FC),
+                                tint = ink,
                                 modifier = Modifier.size(30.dp)
                             )
                         }
@@ -213,7 +259,7 @@ internal fun FullPlayer(
                         ) {
                             Text(
                                 text = state.currentService?.label ?: "Дуэт",
-                                color = Color(0xFFF6F4FC),
+                                color = ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1
@@ -234,7 +280,7 @@ internal fun FullPlayer(
                             Icon(
                                 imageVector = PlayerIcons.QueueMusic,
                                 contentDescription = "Открыть очередь",
-                                tint = Color(0xFFF6F4FC),
+                                tint = ink,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -260,16 +306,25 @@ internal fun FullPlayer(
                         targetValue = if (coverDragging) coverDragRaw else 0f,
                         label = "coverSwipeShift"
                     )
-                    val coverSwipeModifier = if (swipeCoverNext || swipeCoverPrev) {
-                        Modifier.pointerInput(swipeCoverNext, swipeCoverPrev, state.canNext, player) {
+                    fun direction(value: Int, default: Boolean, action: Int) =
+                        if (value == 0) { if (default) action else 1 } else value
+                    val left = direction(screens[ScreenOpt.NEXT], swipeCoverNext, 3)
+                    val right = direction(screens[ScreenOpt.BACK], swipeCoverPrev, 2)
+                    val coverSwipeModifier = if (left > 1 || right > 1) {
+                        Modifier.pointerInput(left, right, state.canNext, player) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     coverDragging = true
                                     coverDragRaw = 0f
                                 },
                                 onDragEnd = {
-                                    val goNext = swipeCoverNext && state.canNext && coverDragRaw <= -coverSwipeThresholdPx
-                                    val goPrev = swipeCoverPrev && coverDragRaw >= coverSwipeThresholdPx
+                                    val dir = when {
+                                        coverDragRaw <= -coverSwipeThresholdPx -> left
+                                        coverDragRaw >= coverSwipeThresholdPx -> right
+                                        else -> 1
+                                    }
+                                    val goNext = dir == 3 && state.canNext
+                                    val goPrev = dir == 2
                                     coverDragging = false
                                     coverDragRaw = 0f
                                     if (goNext) {
@@ -286,8 +341,8 @@ internal fun FullPlayer(
                                 }
                             ) { change, dragAmount ->
                                 val next = (coverDragRaw + dragAmount).coerceIn(
-                                    if (swipeCoverNext && state.canNext) -coverMaxShiftPx else 0f,
-                                    if (swipeCoverPrev) coverMaxShiftPx else 0f
+                                    if (left == 2 || left == 3 && state.canNext) -coverMaxShiftPx else 0f,
+                                    if (right == 2 || right == 3 && state.canNext) coverMaxShiftPx else 0f
                                 )
                                 if (next != 0f || coverDragRaw != 0f) {
                                     change.consume()
@@ -297,28 +352,19 @@ internal fun FullPlayer(
                         }
                     } else Modifier
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(coverSwipeModifier),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CoverArt(
-                            coverUrl = state.currentCoverUrl,
-                            source = state.currentService,
-                            size = 0.dp,
-                            cornerRadius = 24.dp,
-                            showSourceBadge = true,
-                            modifier = Modifier
-                                .fillMaxWidth(0.86f)
-                                .widthIn(max = 320.dp)
-                                .aspectRatio(1f)
-                                .graphicsLayer { translationX = coverShift }
-                        )
+                    if (screens[ScreenOpt.COVER] == 1 && layout != 4) {
+                        val tapGestures = if (double == 0 && hold == 0) Modifier else
+                            Modifier.pointerInput(double,hold,currentTrack,offlineActive,connected,likeBusy) {
+                                detectTapGestures(onDoubleTap = { gesture(double) }, onLongPress = { gesture(hold) })
+                            }
+                        Box(Modifier.fillMaxWidth().then(coverSwipeModifier).then(tapGestures),
+                            contentAlignment = Alignment.Center) {
+                            HeroCover(state, Modifier.graphicsLayer { translationX = coverShift })
+                        }
+                        Spacer(Modifier.height(12.dp))
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
+                    Column(Modifier.fillMaxWidth().then(plate), horizontalAlignment = Alignment.CenterHorizontally) {
+                    FreezePalette()
                     if (state.buffering) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -335,12 +381,12 @@ internal fun FullPlayer(
                     }
 
                     // Track title & tappable artist (opens artist across services)
-                    val currentTrack = state.currentAsTrack()
                     Column(Modifier.fillMaxWidth()) {
                         Text(
                             text = state.currentTitle.ifBlank { "Без названия" },
-                            color = Color(0xFFF6F4FC),
-                            fontSize = 22.sp,
+                            color = ink,
+                            style = design.sampleType(design[Param.HEADING],Param.TITLEFONT,true),
+                            modifier = Modifier.sampleMarquee(design),
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -351,7 +397,7 @@ internal fun FullPlayer(
                             Text(
                                 text = artist,
                                 color = sky,
-                                fontSize = 15.sp,
+                                style = design.sampleType(design[Param.ARTIST],Param.ARTISTFONT),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = if (currentTrack != null) {
@@ -385,138 +431,94 @@ internal fun FullPlayer(
                         val liked = isOnlineConnected && isLiked(currentTrack)
                         val busy = currentTrack.key in likeBusy
                         var extraMenuOpen by remember(currentTrack.key) { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
-                        ) {
-                            if (isOnlineConnected) {
-                                IconButton(
-                                    onClick = { onDislike(currentTrack) },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics { contentDescription = "Не нравится" }
-                                ) {
-                                    Icon(
-                                        imageVector = PlayerIcons.HeartOff,
-                                        contentDescription = null,
-                                        tint = sub,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onToggleLike(currentTrack) },
-                                    enabled = !busy,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics {
-                                            contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
-                                        contentDescription = null,
-                                        tint = if (liked) Color(0xFFFF5C8A) else Color(0xFFF6F4FC),
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                        val labels = stringResource(R.string.sc_tools).split(',')
+                        val order = screens[ControlSet.TOOLS]
+                        val available = order.order.filter { id -> when(id) {
+                            0,1 -> isOnlineConnected
+                            3 -> currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)
+                            4 -> !offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))
+                            8 -> id in order.shown
+                            else -> true
+                        } }
+                        fun runTool(id: Int) {
+                            when(id) {
+                                0 -> onDislike(currentTrack)
+                                1 -> onToggleLike(currentTrack)
+                                2 -> onAddToPlaylist(currentTrack)
+                                3 -> if (isDownloaded || isDownloading) onRemoveDownload(currentTrack) else onDownloadTrack(currentTrack)
+                                4 -> onStartTrackWave(currentTrack)
+                                5 -> context.shareTrack(currentTrack)
+                                6 -> equalizer = true
+                                7 -> details = true
+                                8 -> sleepDialogOpen = true
+                            }
+                        }
+                        fun title(id: Int) = when {
+                            id == 1 && liked -> "Убрать из избранного"
+                            id == 3 && isDownloading -> "Отменить загрузку"
+                            id == 3 && isDownloaded -> "Удалить из загрузок"
+                            else -> labels[id]
+                        }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val limit = ((maxWidth.value - 48f) / 52f).toInt().coerceAtLeast(0)
+                        val shown = if (layout == 4) emptyList() else available.filter { it in order.shown }.take(limit)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                shown.forEach { id ->
+                                    val icon = when(id) {
+                                        0 -> PlayerIcons.HeartOff
+                                        1 -> if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline
+                                        2 -> PlayerIcons.PlaylistAdd
+                                        3 -> if (isDownloaded) PlayerIcons.DownloadDone else PlayerIcons.Download
+                                        4 -> PlayerIcons.Wave
+                                        6 -> PlayerIcons.Tune
+                                        7 -> Icons.Default.Info
+                                        8 -> PlayerIcons.Timer
+                                        else -> Icons.Default.Share
+                                    }
+                                    val tint = when {
+                                        id == 1 && liked -> LocalPaint.current?.get(PaintRole.LIKE) ?: sky
+                                        id == 3 && isDownloaded -> mint
+                                        else -> ink
+                                    }
+                                    val style = screens[ScreenOpt.ACTIONS]
+                                    IconButton(onClick = { runTool(id) }, enabled = !busy || id !in 0..1,
+                                        modifier = Modifier.size(48.dp).background(if (style == 0) Color.Transparent else raised,
+                                            if (style == 1) CircleShape else RoundedCornerShape(design.radius(Param.BUTTON).dp))) {
+                                        if (id == 3 && isDownloading) CircularProgressIndicator(Modifier.size(24.dp)
+                                            .semantics { contentDescription = title(id) },strokeWidth = 2.dp)
+                                        else Icon(icon,title(id),Modifier.size(screens[ScreenOpt.BUTTON].dp),tint = tint)
+                                    }
                                 }
                             }
-                            IconButton(
-                                onClick = { onAddToPlaylist(currentTrack) },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .semantics { contentDescription = "Добавить в плейлист" }
-                            ) {
-                                Icon(
-                                    imageVector = PlayerIcons.PlaylistAdd,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF6F4FC),
-                                    modifier = Modifier.size(23.dp)
-                                )
+                            IconButton(onClick = { extraMenuOpen = true }) {
+                                Icon(Icons.Default.MoreVert,stringResource(R.string.sc_more),tint = sub)
                             }
-                            if (currentTrack.source.isOnlineService && (isDownloaded || isDownloading || isOnlineConnected)) {
-                                IconButton(
+                        }
+                        ActionSheet(expanded = extraMenuOpen, onDismissRequest = { extraMenuOpen = false }) {
+                            val mainLabels = stringResource(R.string.sc_transport).split(',')
+                            transport.order.filterNot { it in transport.shown }.forEach { id ->
+                                DropdownMenuItem(text = { Text(mainLabels[id]) }, enabled = id != 3 || state.canNext,
                                     onClick = {
-                                        if (isDownloaded || isDownloading) onRemoveDownload(currentTrack)
-                                        else onDownloadTrack(currentTrack)
-                                    },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics {
-                                            contentDescription = if (isDownloaded) "Удалить из загрузок" else "Скачать оффлайн"
+                                        extraMenuOpen = false
+                                        when(id) {
+                                            0 -> player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
+                                            1 -> skipToPrevious(player)
+                                            3 -> skipToNext(player)
+                                            4 -> cycleRepeatMode(player)
                                         }
-                                ) {
-                                    if (isDownloading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(19.dp),
-                                            strokeWidth = 2.dp,
-                                            color = sky
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (isDownloaded) PlayerIcons.DownloadDone else PlayerIcons.Download,
-                                            contentDescription = null,
-                                            tint = if (isDownloaded) mint else Color(0xFFF6F4FC),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
+                                    })
                             }
-                            IconButton(
-                                onClick = { context.shareTrack(currentTrack) },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .semantics { contentDescription = "Поделиться" }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = null,
-                                    tint = sub,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            available.filterNot { it in shown }.forEach { id ->
+                                DropdownMenuItem(text = { Text(title(id)) }, enabled = !busy || id !in 0..1,
+                                    onClick = { extraMenuOpen = false; runTool(id) })
                             }
-                            Spacer(Modifier.weight(1f))
-                            if (!offlineActive && (currentTrack.source in connected || (currentTrack.source == Source.LOCAL && connected.isNotEmpty()))) {
-                                IconButton(
-                                    onClick = { onStartTrackWave(currentTrack) },
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics { contentDescription = "Волна по треку" }
-                                ) {
-                                    Icon(
-                                        imageVector = PlayerIcons.Wave,
-                                        contentDescription = null,
-                                        tint = sky,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
-                            Box {
-                                IconButton(
-                                    onClick = { extraMenuOpen = true },
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.MoreVert, "Ещё действия", tint = sub, modifier = Modifier.size(21.dp))
-                                }
-                                DropdownMenu(expanded = extraMenuOpen, onDismissRequest = { extraMenuOpen = false }) {
-                                    if (currentTrack.artist.isNotBlank()) {
-                                        DropdownMenuItem(
-                                            text = { Text("Перейти к исполнителю") },
-                                            onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) }
-                                        )
-                                    }
-                                    if (isOnlineConnected) {
-                                        DropdownMenuItem(
-                                            text = { Text("Открыть альбом") },
-                                            onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Поделиться") },
-                                        onClick = { extraMenuOpen = false; context.shareTrack(currentTrack) }
-                                    )
-                                }
-                            }
+                            if (currentTrack.artist.isNotBlank()) DropdownMenuItem(text = { Text("Перейти к исполнителю") },
+                                onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) })
+                            if (isOnlineConnected) DropdownMenuItem(text = { Text("Открыть альбом") },
+                                onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) })
+                        }
                         }
                         if (state.waveActive) {
                             val waveText = state.waveSeedLabel?.let { "Волна · $it" }
@@ -548,117 +550,132 @@ internal fun FullPlayer(
                     Spacer(Modifier.height(8.dp))
 
                     // Main transport controls
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val controlsWidth = maxOf(maxWidth, (transport.active.size * 52 + 16).dp)
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.width(controlsWidth),
+                        horizontalArrangement = if (transport.active.size == 1) Arrangement.Center else Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            IconButton(
-                                onClick = {
-                                    player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
-                                },
-                                modifier = Modifier.size(48.dp),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = if (state.shuffleEnabled) sky.copy(alpha = 0.2f) else Color.Transparent
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = PlayerIcons.Shuffle,
-                                    contentDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено",
-                                    tint = if (state.shuffleEnabled) sky else sub,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                        transport.active.forEach { id ->
+                            when (id) {
+                                0 -> {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = {
+                                                player?.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
+                                            },
+                                            modifier = Modifier.size(48.dp),
+                                            colors = IconButtonDefaults.iconButtonColors(
+                                                containerColor = if (state.shuffleEnabled) sky.copy(alpha = 0.2f) else Color.Transparent
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = PlayerIcons.Shuffle,
+                                                contentDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено",
+                                                tint = if (state.shuffleEnabled) sky else sub,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Box(
+                                            Modifier
+                                                .size(4.dp)
+                                                .background(
+                                                    if (state.shuffleEnabled) sky else Color.Transparent,
+                                                    CircleShape
+                                                )
+                                        )
+                                    }
+                                }
+                                1 -> {
+                                    IconButton(
+                                        onClick = { skipToPrevious(player) },
+                                        modifier = Modifier.size(52.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = PlayerIcons.SkipPrevious,
+                                            contentDescription = "Предыдущий трек",
+                                            tint = ink,
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                                2 -> {
+                                    FilledIconButton(
+                                        onClick = { togglePlayPause(player) },
+                                        modifier = Modifier
+                                            .size(68.dp)
+                                            .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" },
+                                        shape = CircleShape,
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = sky,
+                                            contentColor = paper
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                }
+                                3 -> {
+                                    IconButton(
+                                        onClick = { skipToNext(player) },
+                                        enabled = state.canNext,
+                                        modifier = Modifier.size(52.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = PlayerIcons.SkipNext,
+                                            contentDescription = "Следующий трек",
+                                            tint = if (state.canNext) ink else sub.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(34.dp)
+                                        )
+                                    }
+                                }
+                                4 -> {
+                                    val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
+                                    val repeatDesc = when (state.repeatMode) {
+                                        Player.REPEAT_MODE_ALL -> "Повтор очереди"
+                                        Player.REPEAT_MODE_ONE -> "Повтор одного трека"
+                                        else -> "Повтор выключен"
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconButton(
+                                            onClick = { cycleRepeatMode(player) },
+                                            modifier = Modifier.size(48.dp),
+                                            colors = IconButtonDefaults.iconButtonColors(
+                                                containerColor = if (repeatActive) sky.copy(alpha = 0.2f) else Color.Transparent
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
+                                                    PlayerIcons.RepeatOne
+                                                } else {
+                                                    PlayerIcons.Repeat
+                                                },
+                                                contentDescription = repeatDesc,
+                                                tint = if (repeatActive) sky else sub,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Box(
+                                            Modifier
+                                                .size(4.dp)
+                                                .background(
+                                                    if (repeatActive) sky else Color.Transparent,
+                                                    CircleShape
+                                                )
+                                        )
+                                    }
+                                }
                             }
-                            Box(
-                                Modifier
-                                    .size(4.dp)
-                                    .background(
-                                        if (state.shuffleEnabled) sky else Color.Transparent,
-                                        CircleShape
-                                    )
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { skipToPrevious(player) },
-                            modifier = Modifier.size(52.dp)
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.SkipPrevious,
-                                contentDescription = "Предыдущий трек",
-                                tint = Color(0xFFF6F4FC),
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-
-                        FilledIconButton(
-                            onClick = { togglePlayPause(player) },
-                            modifier = Modifier
-                                .size(68.dp)
-                                .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" },
-                            shape = CircleShape,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = sky,
-                                contentColor = paper
-                            )
-                        ) {
-                            Icon(
-                                imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-
-                        IconButton(
-                            onClick = { skipToNext(player) },
-                            enabled = state.canNext,
-                            modifier = Modifier.size(52.dp)
-                        ) {
-                            Icon(
-                                imageVector = PlayerIcons.SkipNext,
-                                contentDescription = "Следующий трек",
-                                tint = if (state.canNext) Color(0xFFF6F4FC) else sub.copy(alpha = 0.4f),
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-
-                        val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
-                        val repeatDesc = when (state.repeatMode) {
-                            Player.REPEAT_MODE_ALL -> "Повтор очереди"
-                            Player.REPEAT_MODE_ONE -> "Повтор одного трека"
-                            else -> "Повтор выключен"
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            IconButton(
-                                onClick = { cycleRepeatMode(player) },
-                                modifier = Modifier.size(48.dp),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    containerColor = if (repeatActive) sky.copy(alpha = 0.2f) else Color.Transparent
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                                        PlayerIcons.RepeatOne
-                                    } else {
-                                        PlayerIcons.Repeat
-                                    },
-                                    contentDescription = repeatDesc,
-                                    tint = if (repeatActive) sky else sub,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Box(
-                                Modifier
-                                    .size(4.dp)
-                                    .background(
-                                        if (repeatActive) sky else Color.Transparent,
-                                        CircleShape
-                                    )
-                            )
                         }
                     }
 
+                    }
+                    }
                     Spacer(Modifier.height(14.dp))
 
                     // Bottom secondary row: Lyrics, Sleep Timer & Queue buttons
@@ -685,7 +702,7 @@ internal fun FullPlayer(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "Текст",
-                                color = Color(0xFFF6F4FC),
+                                color = ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp
@@ -698,7 +715,7 @@ internal fun FullPlayer(
                             state.sleepRemainingMs > 0L -> clock(state.sleepRemainingMs)
                             else -> "Таймер"
                         }
-                        OutlinedButton(
+                        if (currentTrack == null || 8 !in screens[ControlSet.TOOLS].shown) OutlinedButton(
                             onClick = { sleepDialogOpen = true },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             shape = RoundedCornerShape(14.dp),
@@ -717,7 +734,7 @@ internal fun FullPlayer(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = sleepText,
-                                color = if (sleepActive) sky else Color(0xFFF6F4FC),
+                                color = if (sleepActive) sky else ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp
@@ -741,7 +758,7 @@ internal fun FullPlayer(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "Очередь · ${state.items.size}",
-                                color = Color(0xFFF6F4FC),
+                                color = ink,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp
@@ -751,12 +768,13 @@ internal fun FullPlayer(
                 }
             }
         }
+        }
 
         // Right-side Queue drawer sliding in horizontally from the right
         AnimatedVisibility(
             visible = queueOpen,
-            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            enter = design.panelEnter(horizontal = true),
+            exit = design.panelExit(horizontal = true),
             modifier = Modifier.fillMaxSize()
         ) {
             QueuePanel(
@@ -779,47 +797,61 @@ internal fun FullPlayer(
         // Full-screen synced Lyrics panel sliding up from the bottom
         AnimatedVisibility(
             visible = lyricsOpen,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+            enter = design.panelEnter(),
+            exit = design.panelExit(),
             modifier = Modifier.fillMaxSize()
         ) {
-            LyricsPanel(
+            PlayerTheme(lyrics = true) { LyricsPanel(
                 state = state,
                 player = player,
                 onClose = { lyricsOpen = false }
-            )
+            ) }
         }
     }
 }
 
 @Composable
-private fun FullPlayerSeekSection(
+internal fun FullPlayerSeekSection(
     player: MediaController?,
     playing: Boolean,
     seekable: Boolean,
     seedPos: Long,
     duration: Long,
-    trackIndex: Int
+    trackIndex: Int, mini: Boolean = false
 ) {
     val livePos = rememberLivePositionMs(player, playing, seedPos, intervalMs = 500L)
     var dragPos by remember(trackIndex) { mutableStateOf<Float?>(null) }
     Column(Modifier.fillMaxWidth()) {
         val sliderMax = duration.coerceAtLeast(1L).toFloat()
+        val position = dragPos ?: livePos.toFloat()
+        val progress = controlledSliderState(position, 0f..sliderMax)
+        val haptic = LocalHapticFeedback.current
+        val feedback = design[Param.SEEK] == 1
         Slider(
-            state = controlledSliderState(dragPos ?: livePos.toFloat(), 0f..sliderMax),
+            state = progress,
+            thumb = {
+                val diameter = screens[ScreenOpt.KNOB].dp
+                val type = screens[ScreenOpt.KNOBTYPE]
+                Box((if (type == 1) Modifier.size(5.dp,diameter*1.6f) else Modifier.size(diameter))
+                    .background(sky,if (type == 0) CircleShape else RoundedCornerShape(2.dp)))
+            },
+            track = { TimelineTrack(position/sliderMax, (player?.bufferedPosition ?: 0L)/sliderMax, playing) },
             onValueChange = { dragPos = it },
             onValueChangeFinished = {
-                dragPos?.let { player?.seekTo(it.toLong()) }
+                dragPos?.let {
+                    player?.seekTo(it.toLong())
+                    if (feedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
                 dragPos = null
             },
             enabled = duration > 0L && seekable
         )
-        Row(
+        if (!mini) Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(clock(dragPos?.toLong() ?: livePos), color = sub, fontSize = 13.sp)
-            Text(clock(duration), color = sub, fontSize = 13.sp)
+            Text(if (screens[ScreenOpt.LEFT] == 1) "−" + clock((duration-position.toLong()).coerceAtLeast(0L)) else clock(duration), color = sub, fontSize = 13.sp)
         }
     }
 }

@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -43,4 +44,25 @@ import app.duet.mobile.ui.theme.tint
             TextButton(onClick = retry) { Text("Повторить") }
         }
     }
+}
+
+@Composable
+internal fun Modifier.trackCard(current: Boolean): Modifier {
+    val mode = screens[app.duet.mobile.settings.ScreenOpt.SELECT]
+    val edge = if (current && mode == 1) 2 else design[app.duet.mobile.settings.Param.BORDER]
+    val inset = when (screens[app.duet.mobile.settings.ScreenOpt.DENSITY]) { 1 -> 2; 2 -> 14; 3 -> 0; 4 -> screens[app.duet.mobile.settings.ScreenOpt.TIGHT]; else -> 7 }
+    return this.heightIn(min = 48.dp)
+        .background(if (current && mode == 0) LocalDuetColors.current.selected else panel, rounded)
+        .then(if (edge == 0) Modifier else Modifier.border(edge.dp, if (current) sky else sub, rounded))
+        .padding(vertical = inset.dp, horizontal = (design[app.duet.mobile.settings.Param.PADDING] / 2).dp)
+}
+
+@Composable
+internal fun TrackPrefix(source: Source, number: Int? = null) {
+    if (number != null && screens[app.duet.mobile.settings.ScreenOpt.NUMBERS] == 1)
+        Text(number.toString(), color = sub, style = MaterialTheme.typography.labelSmall)
+    val badge = screens[app.duet.mobile.settings.ScreenOpt.SOURCE]
+    if (badge == 1 || (badge == 0 && screens[app.duet.mobile.settings.ScreenOpt.ART] == 0))
+        Text(source.label, Modifier.widthIn(max = 62.dp), maxLines = 1, color = source.tint,
+            style = MaterialTheme.typography.labelSmall, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }

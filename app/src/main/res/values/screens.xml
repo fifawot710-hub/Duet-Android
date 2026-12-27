@@ -1,0 +1,108 @@
+<resources>
+    <string name="sc_sections" formatted="false">Экраны и управление</string>
+    <string name="sc_find" formatted="false">Поиск настроек</string>
+    <string name="sc_reset" formatted="false">Сбросить раздел</string>
+    <string name="sc_auto" formatted="false">Вернуть динамические цвета</string>
+    <string name="sc_fix" formatted="false">Зафиксировать цвета</string>
+    <string name="sc_more" formatted="false">Ещё</string>
+    <string name="sc_empty" formatted="false">Нет совпадений</string>
+    <string name="sc_up" formatted="false">Выше</string>
+    <string name="sc_down" formatted="false">Ниже</string>
+    <string name="sc_start" formatted="false">При запуске</string>
+    <string name="sc_tabs" formatted="false">Волна,Избранное,Поиск,Настройки,Плейлисты,История,Загрузки</string>
+    <string name="sc_tools" formatted="false">Дизлайк,Лайк,Плейлист,Скачать,Волна,Поделиться,Эквалайзер,Сведения,Таймер</string>
+    <string name="sc_small" formatted="false">Назад,Пауза,Далее</string>
+    <string name="sc_density" formatted="false">Плотность</string>
+    <string name="sc_density_items" formatted="false">Обычная,Компактная,Просторная,Очень компактная,Ручная</string>
+    <string name="sc_art" formatted="false">Обложки треков</string>
+    <string name="sc_source" formatted="false">Источник</string>
+    <string name="sc_source_items" formatted="false">Значок,Текст,Скрыт</string>
+    <string name="sc_numbers" formatted="false">Номер трека</string>
+    <string name="sc_select" formatted="false">Текущий трек</string>
+    <string name="sc_select_items" formatted="false">Фон,Рамка,Только цвет</string>
+    <string name="sc_fast" formatted="false">Быстрая прокрутка</string>
+    <string name="sc_pin" formatted="false">Закрепить поиск</string>
+    <string name="sc_grid" formatted="false">Плейлисты сеткой</string>
+    <string name="sc_label" formatted="false">Подписи вкладок</string>
+    <string name="sc_label_items" formatted="false">Все,Активная,Скрыть</string>
+    <string name="sc_bar" formatted="false">Вид панели</string>
+    <string name="sc_bar_items" formatted="false">Обычная,Плавающая,Плоская</string>
+    <string name="sc_mini" formatted="false">Мини-плеер</string>
+    <string name="sc_mini_items" formatted="false">Карточка,Полоса,Компактный,Вместе с вкладками</string>
+    <string name="sc_thumb" formatted="false">Мини-обложка</string>
+    <string name="sc_seek" formatted="false">Прогресс мини-плеера</string>
+    <string name="sc_seek_items" formatted="false">Нет,Полоса,Перемотка</string>
+    <string name="sc_layout" formatted="false">Компоновка плеера</string>
+    <string name="sc_layout_items" formatted="false">Стандарт,Компактная,Иммерсивная,Винил,Минимальная,Текст</string>
+    <string name="sc_theme" formatted="false">Тема плеера</string>
+    <string name="sc_theme_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
+    <string name="sc_dynamic" formatted="false">Цвета обложки</string>
+    <string name="sc_dynamic_items" formatted="false">Выкл.,Плеер,Всё приложение</string>
+    <string name="sc_lock" formatted="false">Кнопка фиксации палитры</string>
+    <string name="sc_cover" formatted="false">Показывать обложку</string>
+    <string name="sc_size" formatted="false">Размер обложки %</string>
+    <string name="sc_round" formatted="false">Форма обложки</string>
+    <string name="sc_round_items" formatted="false">Как в теме,Квадрат,Круг</string>
+    <string name="sc_spin" formatted="false">Винил · оборотов в минуту</string>
+    <string name="sc_shadow" formatted="false">Тень</string>
+    <string name="sc_glow" formatted="false">Свечение</string>
+    <string name="sc_bg" formatted="false">Фон</string>
+    <string name="sc_bg_items" formatted="false">Общий,Градиент,Обложка,Размытие,Чёрный,Свой цвет</string>
+    <string name="sc_blur" formatted="false">Размытие</string>
+    <string name="sc_dim" formatted="false">Затемнение</string>
+    <string name="sc_sat" formatted="false">Насыщенность</string>
+    <string name="sc_alpha" formatted="false">Непрозрачность фона</string>
+    <string name="sc_thick" formatted="false">Толщина шкалы</string>
+    <string name="sc_knob" formatted="false">Бегунок</string>
+    <string name="sc_wave" formatted="false">Декоративная волна · амплитуда</string>
+    <string name="sc_rate" formatted="false">Скорость волны</string>
+    <string name="sc_buffer" formatted="false">Буферизация</string>
+    <string name="sc_left" formatted="false">Оставшееся время</string>
+    <string name="sc_actions" formatted="false">Вид действий</string>
+    <string name="sc_actions_items" formatted="false">Обычные,Круги,Плитки</string>
+    <string name="sc_button" formatted="false">Размер значков действий</string>
+    <string name="sc_double" formatted="false">Двойное нажатие обложки</string>
+    <string name="sc_double_items" formatted="false">Выкл.,Лайк,Очередь,Текст</string>
+    <string name="sc_hold" formatted="false">Удержание обложки</string>
+    <string name="sc_hold_items" formatted="false">Выкл.,Лайк,Очередь,Текст</string>
+    <string name="sc_right" formatted="false">Строка вправо</string>
+    <string name="sc_right_items" formatted="false">Из приложения,Выкл.,Следующим,В конец</string>
+    <string name="sc_leftrow" formatted="false">Строка влево</string>
+    <string name="sc_leftrow_items" formatted="false">Из приложения,Выкл.,Следующим,В конец</string>
+    <string name="sc_lyrics" formatted="false">Тема текста</string>
+    <string name="sc_lyrics_items" formatted="false">Наследовать,Система,Светлая,Тёмная,Midnight,Classic</string>
+    <string name="sc_text" formatted="false">Размер текста песни</string>
+    <string name="sc_space" formatted="false">Интервал строк</string>
+    <string name="sc_align" formatted="false">Выравнивание</string>
+    <string name="sc_align_items" formatted="false">Слева,По центру,Справа</string>
+    <string name="sc_fade" formatted="false">Выделять текущую строку</string>
+    <string name="sc_groups" formatted="false">Библиотека и поиск,Навигация,Мини-плеер,Плеер и палитра,Обложка и фон,Шкала времени,Действия и жесты,Тексты песен</string>
+    <string name="sc_tight" formatted="false">Ручная плотность · отступ</string>
+    <string name="sc_time" formatted="false">Длительность</string>
+    <string name="sc_playing" formatted="false">Индикатор воспроизведения</string>
+    <string name="sc_bottom" formatted="false">Полоса внизу</string>
+    <string name="sc_subtitle" formatted="false">Исполнитель</string>
+    <string name="sc_swipe" formatted="false">Вверх для раскрытия</string>
+    <string name="sc_back" formatted="false">Обложка вправо</string>
+    <string name="sc_back_items" formatted="false">Из приложения,Выкл.,Назад,Вперёд</string>
+    <string name="sc_next" formatted="false">Обложка влево</string>
+    <string name="sc_next_items" formatted="false">Из приложения,Выкл.,Назад,Вперёд</string>
+    <string name="sc_weight" formatted="false">Толщина текста песни</string>
+    <string name="sc_lit" formatted="false">Цветной акцент строки</string>
+    <string name="sc_soft" formatted="false">Размытие неактивных строк</string>
+    <string name="sc_artbg" formatted="false">Обложка за текстом</string>
+    <string name="sc_anim" formatted="false">Анимация подсветки</string>
+    <string name="sc_glowcolor" formatted="false">Цвет свечения</string>
+    <string name="sc_glowcolor_items" formatted="false">Акцент,Яндекс,VK,Файл</string>
+    <string name="sc_cap" formatted="false">Форма шкалы</string>
+    <string name="sc_cap_items" formatted="false">Округлая,Прямая</string>
+    <string name="sc_knobtype" formatted="false">Форма бегунка</string>
+    <string name="sc_knobtype_items" formatted="false">Круг,Черта,Квадрат</string>
+    <string name="sc_transport" formatted="false">Перемешать,Назад,Пауза,Далее,Повтор</string>
+    <string name="sc_move" formatted="false">Удерживайте и перетащите</string>
+    <string name="sc_quick" formatted="false">Цвета, шрифты, значки и экраны</string>
+    <string name="sc_backdrop" formatted="false">Свой цвет фона плеера</string>
+    <string name="sc_header_up" formatted="false">Свайп вверх по шапке</string>
+    <string name="sc_header_down" formatted="false">Свайп вниз по шапке</string>
+    <string name="sc_header_items" formatted="false">Выкл.,Свернуть,Очередь,Текст</string>
+</resources>

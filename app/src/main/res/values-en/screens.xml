@@ -1,0 +1,108 @@
+<resources>
+    <string name="sc_sections" formatted="false">Screens and controls</string>
+    <string name="sc_find" formatted="false">Find settings</string>
+    <string name="sc_reset" formatted="false">Reset section</string>
+    <string name="sc_auto" formatted="false">Resume dynamic colors</string>
+    <string name="sc_fix" formatted="false">Freeze colors</string>
+    <string name="sc_more" formatted="false">More</string>
+    <string name="sc_empty" formatted="false">No matches</string>
+    <string name="sc_up" formatted="false">Move up</string>
+    <string name="sc_down" formatted="false">Move down</string>
+    <string name="sc_start" formatted="false">On launch</string>
+    <string name="sc_tabs" formatted="false">Wave,Favorites,Search,Settings,Playlists,History,Downloads</string>
+    <string name="sc_tools" formatted="false">Dislike,Like,Playlist,Download,Wave,Share,Equalizer,Track details,Timer</string>
+    <string name="sc_small" formatted="false">Previous,Play,Next</string>
+    <string name="sc_density" formatted="false">Density</string>
+    <string name="sc_density_items" formatted="false">Regular,Compact,Spacious,Dense,Custom</string>
+    <string name="sc_art" formatted="false">Track covers</string>
+    <string name="sc_source" formatted="false">Source</string>
+    <string name="sc_source_items" formatted="false">Badge,Text,Hidden</string>
+    <string name="sc_numbers" formatted="false">Track number</string>
+    <string name="sc_select" formatted="false">Playing track</string>
+    <string name="sc_select_items" formatted="false">Fill,Outline,Color only</string>
+    <string name="sc_fast" formatted="false">Fast scroll</string>
+    <string name="sc_pin" formatted="false">Pin search</string>
+    <string name="sc_grid" formatted="false">Playlist grid</string>
+    <string name="sc_label" formatted="false">Tab labels</string>
+    <string name="sc_label_items" formatted="false">All,Selected,Hide</string>
+    <string name="sc_bar" formatted="false">Navigation style</string>
+    <string name="sc_bar_items" formatted="false">Regular,Floating,Flat</string>
+    <string name="sc_mini" formatted="false">Mini player</string>
+    <string name="sc_mini_items" formatted="false">Card,Bar,Compact,Joined to tabs</string>
+    <string name="sc_thumb" formatted="false">Mini cover</string>
+    <string name="sc_seek" formatted="false">Mini progress</string>
+    <string name="sc_seek_items" formatted="false">Off,Line,Seek</string>
+    <string name="sc_layout" formatted="false">Player layout</string>
+    <string name="sc_layout_items" formatted="false">Standard,Compact,Immersive,Vinyl,Minimal,Lyrics</string>
+    <string name="sc_theme" formatted="false">Player theme</string>
+    <string name="sc_theme_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
+    <string name="sc_dynamic" formatted="false">Cover palette</string>
+    <string name="sc_dynamic_items" formatted="false">Off,Player,Everywhere</string>
+    <string name="sc_lock" formatted="false">Palette lock button</string>
+    <string name="sc_cover" formatted="false">Show cover</string>
+    <string name="sc_size" formatted="false">Cover size %</string>
+    <string name="sc_round" formatted="false">Cover shape</string>
+    <string name="sc_round_items" formatted="false">Inherit,Square,Circle</string>
+    <string name="sc_spin" formatted="false">Vinyl RPM</string>
+    <string name="sc_shadow" formatted="false">Shadow</string>
+    <string name="sc_glow" formatted="false">Glow</string>
+    <string name="sc_bg" formatted="false">Backdrop</string>
+    <string name="sc_bg_items" formatted="false">Inherit,Gradient,Cover,Blur,Black,Custom color</string>
+    <string name="sc_blur" formatted="false">Blur radius</string>
+    <string name="sc_dim" formatted="false">Dimming</string>
+    <string name="sc_sat" formatted="false">Saturation</string>
+    <string name="sc_alpha" formatted="false">Backdrop opacity</string>
+    <string name="sc_thick" formatted="false">Track thickness</string>
+    <string name="sc_knob" formatted="false">Thumb</string>
+    <string name="sc_wave" formatted="false">Decorative wave height</string>
+    <string name="sc_rate" formatted="false">Wave speed</string>
+    <string name="sc_buffer" formatted="false">Buffer</string>
+    <string name="sc_left" formatted="false">Remaining time</string>
+    <string name="sc_actions" formatted="false">Action style</string>
+    <string name="sc_actions_items" formatted="false">Plain,Circles,Tiles</string>
+    <string name="sc_button" formatted="false">Action icon size</string>
+    <string name="sc_double" formatted="false">Double tap cover</string>
+    <string name="sc_double_items" formatted="false">Off,Like,Queue,Lyrics</string>
+    <string name="sc_hold" formatted="false">Hold cover</string>
+    <string name="sc_hold_items" formatted="false">Off,Like,Queue,Lyrics</string>
+    <string name="sc_right" formatted="false">Swipe row right</string>
+    <string name="sc_right_items" formatted="false">App default,Off,Next,Last</string>
+    <string name="sc_leftrow" formatted="false">Swipe row left</string>
+    <string name="sc_leftrow_items" formatted="false">App default,Off,Next,Last</string>
+    <string name="sc_lyrics" formatted="false">Lyrics theme</string>
+    <string name="sc_lyrics_items" formatted="false">Inherit,System,Light,Dark,Midnight,Classic</string>
+    <string name="sc_text" formatted="false">Lyrics size</string>
+    <string name="sc_space" formatted="false">Line gap</string>
+    <string name="sc_align" formatted="false">Alignment</string>
+    <string name="sc_align_items" formatted="false">Start,Center,End</string>
+    <string name="sc_fade" formatted="false">Highlight current line</string>
+    <string name="sc_groups" formatted="false">Library and search,Navigation,Mini player,Player and palette,Art and backdrop,Timeline,Actions and gestures,Lyrics</string>
+    <string name="sc_tight" formatted="false">Custom density · padding</string>
+    <string name="sc_time" formatted="false">Duration</string>
+    <string name="sc_playing" formatted="false">Playing indicator</string>
+    <string name="sc_bottom" formatted="false">Progress below</string>
+    <string name="sc_subtitle" formatted="false">Artist</string>
+    <string name="sc_swipe" formatted="false">Swipe up to expand</string>
+    <string name="sc_back" formatted="false">Swipe cover right</string>
+    <string name="sc_back_items" formatted="false">App default,Off,Previous,Next</string>
+    <string name="sc_next" formatted="false">Swipe cover left</string>
+    <string name="sc_next_items" formatted="false">App default,Off,Previous,Next</string>
+    <string name="sc_weight" formatted="false">Lyrics weight</string>
+    <string name="sc_lit" formatted="false">Accent current line</string>
+    <string name="sc_soft" formatted="false">Inactive line blur</string>
+    <string name="sc_artbg" formatted="false">Lyrics artwork background</string>
+    <string name="sc_anim" formatted="false">Line highlight animation</string>
+    <string name="sc_glowcolor" formatted="false">Glow color</string>
+    <string name="sc_glowcolor_items" formatted="false">Accent,Yandex,VK,Local</string>
+    <string name="sc_cap" formatted="false">Track shape</string>
+    <string name="sc_cap_items" formatted="false">Round,Flat</string>
+    <string name="sc_knobtype" formatted="false">Slider thumb shape</string>
+    <string name="sc_knobtype_items" formatted="false">Circle,Line,Square</string>
+    <string name="sc_transport" formatted="false">Shuffle,Previous,Play,Next,Repeat</string>
+    <string name="sc_move" formatted="false">Hold and drag</string>
+    <string name="sc_quick" formatted="false">Colors, fonts, icons and screens</string>
+    <string name="sc_backdrop" formatted="false">Custom player background color</string>
+    <string name="sc_header_up" formatted="false">Swipe up on header</string>
+    <string name="sc_header_down" formatted="false">Swipe down on header</string>
+    <string name="sc_header_items" formatted="false">Off,Collapse,Queue,Lyrics</string>
+</resources>

@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -220,13 +221,13 @@ internal fun QueuePanel(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Вернуться к плееру",
-                        tint = Color(0xFFF6F4FC)
+                        tint = ink
                     )
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
                         text = "Очередь",
-                        color = Color(0xFFF6F4FC),
+                        color = ink,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -253,7 +254,7 @@ internal fun QueuePanel(
                         border = BorderStroke(1.dp, sub.copy(alpha = 0.35f)),
                         modifier = Modifier.heightIn(min = 40.dp)
                     ) {
-                        Text("К текущему", fontSize = 13.sp, color = Color(0xFFF6F4FC))
+                        Text("К текущему", fontSize = 13.sp, color = ink)
                     }
                 }
                 IconButton(
@@ -346,8 +347,8 @@ internal fun QueuePanel(
                                 .clip(rowShape)
                                 .background(
                                     when {
-                                        isDragging -> Color(0xFF282B3E)
-                                        isCurrent -> sky.copy(alpha = 0.14f)
+                                        isDragging -> raised
+                                        isCurrent -> LocalDuetColors.current.selected
                                         else -> Color.Transparent
                                     }
                                 )
@@ -372,7 +373,7 @@ internal fun QueuePanel(
                             CoverArt(
                                 coverUrl = state.coverFor(item),
                                 source = service,
-                                size = 44.dp,
+                                size = if (screens[app.duet.mobile.settings.ScreenOpt.DENSITY] == 1) 36.dp else 44.dp,
                                 cornerRadius = 10.dp,
                                 showSourceBadge = true
                             )
@@ -380,7 +381,7 @@ internal fun QueuePanel(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = if (isCurrent) "▶ $title" else title,
-                                    color = if (isCurrent) sky else Color(0xFFF6F4FC),
+                                    color = if (isCurrent) sky else ink,
                                     fontSize = 15.sp,
                                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
@@ -468,7 +469,7 @@ internal fun QueuePanel(
                                     ) {
                                         Icon(Icons.Default.MoreVert, "Действия с очередью", tint = sub)
                                     }
-                                    DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                                    ActionSheet(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                         val rowTrack = state.toTrack(item)
                                         if (rowTrack != null) {
                                             DropdownMenuItem(
@@ -636,7 +637,7 @@ internal fun QueuePanel(
                         onClearQueue()
                     }
                 ) {
-                    Text("Очистить", color = Color(0xFFFF7A90))
+                    Text("Очистить", color = alertInk)
                 }
             },
             dismissButton = {

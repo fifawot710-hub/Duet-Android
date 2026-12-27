@@ -13,7 +13,6 @@
     <string name="both_connected">Yandex and VK connected</string>
     <string name="ya_connected">Yandex connected · VK disconnected</string>
     <string name="vk_connected">VK connected · Yandex disconnected</string>
-    <string name="appearance_hint">Preview themes and choose a language</string>
     <string name="app_hint">Notifications, explicit tracks, cache, sync</string>
     <string name="playback_hint">Equalizer, normalization, transitions, speed</string>
     <string name="offline_hint">Offline mode, Music/Duet and local folders</string>

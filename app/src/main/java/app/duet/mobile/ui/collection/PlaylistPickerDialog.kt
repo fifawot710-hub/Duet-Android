@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.collection
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -79,7 +80,7 @@ internal fun PlaylistPickerDialog(
                     ) {
                         Text("+ Создать новый плейлист", color = mint, fontWeight = FontWeight.SemiBold)
                     }
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = ink.copy(alpha = 0.08f))
                     duetPlaylists.forEach { pl ->
                         Row(
                             modifier = Modifier
@@ -92,7 +93,7 @@ internal fun PlaylistPickerDialog(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = pl.title,
-                                    color = Color(0xFFF6F4FC),
+                                    color = ink,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,

@@ -11,7 +11,7 @@
     <string name="reset_group">Reset section</string>
     <string name="reset_one">Reset: %1$s</string>
     <string name="erase">Reset</string>
-    <string name="editor_hint">Settings apply to the preview only. Other screens will not change yet.</string>
+    <string name="editor_hint">Apply to change the app theme. The preview does not affect playback.</string>
     <string name="preset_hint">Quick presets</string>
     <string name="pick_color">Choose</string>
     <string name="colors_group">Colors and mode</string>

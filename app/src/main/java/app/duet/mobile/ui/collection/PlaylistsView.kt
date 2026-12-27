@@ -1,11 +1,12 @@
 package app.duet.mobile.ui.collection
 
+import androidx.compose.foundation.background
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -138,7 +139,9 @@ internal fun ColumnScope.PlaylistsView(
             )
         }
     } else {
-        LazyColumn(
+        val grid = screens[app.duet.mobile.settings.ScreenOpt.GRID] == 1
+        LazyVerticalGrid(columns = if (grid) GridCells.Adaptive(154.dp) else GridCells.Fixed(1),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -149,21 +152,21 @@ internal fun ColumnScope.PlaylistsView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(rounded)
-                        .clickable { onOpenPlaylist(pl) }
+                        .background(panel, rounded).clickable { onOpenPlaylist(pl) }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CoverArt(
                         coverUrl = pl.coverUrl,
                         source = pl.source,
-                        size = 54.dp,
+                        size = if (grid) 32.dp else 54.dp,
                         cornerRadius = 12.dp,
                         showSourceBadge = true
                     )
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             text = pl.title,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -187,7 +190,7 @@ internal fun ColumnScope.PlaylistsView(
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Default.MoreVert, "Действия с плейлистом", tint = sub)
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
                                     text = { Text("Переименовать") },
                                     onClick = { menuOpen = false; renameTarget = pl }
@@ -241,7 +244,7 @@ internal fun ColumnScope.PlaylistsView(
                         onDeletePlaylist(pl.id)
                     }
                 ) {
-                    Text("Удалить", color = Color(0xFFFF7A90))
+                    Text("Удалить", color = alertInk)
                 }
             },
             dismissButton = {

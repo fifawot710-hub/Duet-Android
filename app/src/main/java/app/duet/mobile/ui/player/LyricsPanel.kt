@@ -1,5 +1,12 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.settings.ScreenOpt
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.blur
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import app.duet.mobile.settings.Param
+import app.duet.mobile.ui.theme.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -57,6 +64,7 @@ internal fun LyricsPanel(
     BackHandler(onBack = onClose)
 
     val track = state.currentAsTrack()
+    SystemBarInk()
     val appSettings by AppSettingsStore.state.collectAsStateWithLifecycle()
     var reloadNonce by remember(track?.key) { mutableIntStateOf(0) }
     var sessionError by remember(track?.key, reloadNonce) { mutableStateOf(false) }
@@ -95,6 +103,13 @@ internal fun LyricsPanel(
         modifier = modifier.fillMaxSize(),
         color = paper
     ) {
+        if (screens[ScreenOpt.ARTBG] == 1) {
+            Box(Modifier.fillMaxSize()) {
+                app.duet.mobile.ui.components.CoverArt(state.currentCoverUrl, null, 0.dp,
+                    modifier = Modifier.fillMaxSize().blur(24.dp))
+                Box(Modifier.fillMaxSize().background(paper.copy(alpha = .94f)))
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -107,14 +122,14 @@ internal fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Close, "Закрыть текст", tint = Color(0xFFF6F4FC))
+                    Icon(Icons.Default.Close, "Закрыть текст", tint = ink)
                 }
                 Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                 ) {
                     Text(
                         text = state.currentTitle.ifBlank { "Текст песни" },
-                        color = Color(0xFFF6F4FC),
+                        color = ink,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -189,7 +204,7 @@ internal fun LyricsPanel(
                             )
                             Text(
                                 text = if (sessionError) "Не удалось получить текст" else "Текст песни не найден",
-                                color = Color(0xFFF6F4FC),
+                                color = ink,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -246,9 +261,11 @@ internal fun LyricsPanel(
                         )
                         Text(
                             text = plain,
-                            color = Color(0xFFEBE9F5),
-                            fontSize = 16.sp,
-                            lineHeight = 26.sp
+                            fontWeight = FontWeight(screens[ScreenOpt.WEIGHT]),
+                            color = ink,
+                            fontSize = screens[ScreenOpt.TEXT].sp,
+                            textAlign = lyricsAlign(),
+                            lineHeight = (screens[ScreenOpt.TEXT] + screens[ScreenOpt.SPACE]).sp
                         )
                     }
                 }
@@ -338,21 +355,25 @@ private fun SyncedLyricsBody(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 12.dp, bottom = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(screens[ScreenOpt.SPACE].dp)
         ) {
             itemsIndexed(lyrics.lines, key = { i, line -> "$i:${line.atMs}" }) { index, line ->
-                val isActive = index == activeIdx
+                val isActive = index == activeIdx && screens[ScreenOpt.FADE] == 1
                 val isPast = activeIdx >= 0 && index < activeIdx
                 val textColor = when {
-                    isActive -> Color(0xFFF6F4FC)
-                    isPast -> sub.copy(alpha = 0.55f)
-                    else -> Color(0xFFC8C5D6)
+                    isActive && screens[ScreenOpt.LIT] == 1 -> sky
+                    isActive -> ink
+                    isPast -> sub
+                    else -> ink
                 }
+                val fade = screens[ScreenOpt.ANIM] == 1 && design[Param.ANIMATION] != 0 && design[Param.ECONOMY] == 0
+                val fill by animateColorAsState(if (isActive) LocalDuetColors.current.selected else Color.Transparent,
+                    tween(if (fade) 180 else 0), label = "lyric")
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (isActive) sky.copy(alpha = 0.16f) else Color.Transparent)
+                        .background(fill)
                         .then(
                             if (seekable) Modifier.clickable {
                                 userDetached = false
@@ -365,9 +386,12 @@ private fun SyncedLyricsBody(
                     Text(
                         text = line.text,
                         color = textColor,
-                        fontSize = if (isActive) 20.sp else 17.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                        lineHeight = if (isActive) 28.sp else 24.sp
+                        modifier = Modifier.fillMaxWidth().then(if (screens[ScreenOpt.FADE] == 1 && activeIdx >= 0 && !isActive && design[Param.ECONOMY] == 0)
+                            Modifier.blur(screens[ScreenOpt.SOFT].dp) else Modifier),
+                        textAlign = lyricsAlign(),
+                        fontSize = (screens[ScreenOpt.TEXT] + if (isActive) 3 else 0).sp,
+                        fontWeight = FontWeight(screens[ScreenOpt.WEIGHT] + if (isActive) 100 else 0),
+                        lineHeight = (screens[ScreenOpt.TEXT] + 10).sp
                     )
                 }
             }
@@ -419,7 +443,7 @@ private fun LyricsProgressFooter(
             .padding(top = 8.dp)
             .height(3.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f))
+            .background(ink.copy(alpha = 0.1f))
     ) {
         Box(
             modifier = Modifier
@@ -428,4 +452,10 @@ private fun LyricsProgressFooter(
                 .background(sky, CircleShape)
         )
     }
+}
+
+@Composable private fun lyricsAlign() = when (screens[ScreenOpt.ALIGN]) {
+    1 -> TextAlign.Center
+    2 -> TextAlign.End
+    else -> TextAlign.Start
 }

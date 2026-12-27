@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
 import java.time.LocalTime
 import kotlin.math.roundToInt
 
-private val sections = listOf(R.string.colors_group, R.string.fonts_group, R.string.icons_group,
+internal val sections = listOf(R.string.colors_group, R.string.fonts_group, R.string.icons_group,
     R.string.forms_group, R.string.motion_group)
 
 @Composable
@@ -53,11 +53,11 @@ internal fun ThemeDraft.isNight(): Boolean {
 }
 
 @Composable
-internal fun DesignEditor(initial: String, saved: ThemeDraft, close: () -> Unit) {
+internal fun DesignEditor(initial: String, saved: ThemeDraft, target: Param? = null, close: () -> Unit) {
     var raw by rememberSaveable { mutableStateOf(initial) }
     val draft = remember(raw) { ThemeDraft.decode(raw) ?: saved }
     val change: (ThemeDraft) -> Unit = { raw = it.encode() }
-    var page by rememberSaveable { mutableIntStateOf(-1) }
+    var page by rememberSaveable { mutableIntStateOf(target?.group ?: -1) }
     var confirm by rememberSaveable { mutableIntStateOf(0) }
     var failure by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -111,7 +111,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, close: () -> Unit)
                                     TextButton(onClick = { visible = !visible }) {
                                         Text(stringResource(if (visible) R.string.hide_preview else R.string.show_preview))
                                     }
-                                    EditorSection(page, draft, night, change)
+                                    EditorSection(page, draft, night, change, target)
                                     OutlinedButton(onClick = { change(draft.reset(page)) }, modifier = Modifier.fillMaxWidth()) {
                                         Text(stringResource(R.string.reset_group))
                                     }
@@ -200,8 +200,9 @@ internal fun ResetButton(title: String, reset: () -> Unit) {
 }
 
 @Composable
-private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit) {
-    if (group == 0) ColorTools(d, night, change)
+private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (ThemeDraft) -> Unit, target: Param?) {
+    val colorsFirst = target == null || target == SEED || target.group != 0
+    if (group == 0 && colorsFirst) ColorTools(d, night, change)
     val context = LocalContext.current
     val invisible = buildSet {
         if (d[SCHEDULE] == 0) { add(DAY); add(NIGHT) }
@@ -211,8 +212,8 @@ private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (Th
         add(SEED)
     }
     if (group == 0 && Build.VERSION.SDK_INT < 31) Text(stringResource(R.string.system_colors_hint), color = sub)
-    for (p in Param.entries.filter { it.group == group && it !in invisible }) {
-        val name = stringResource(p.label)
+    for (p in Param.entries.filter { it.group == group && it !in invisible }.sortedBy { it != target }) {
+        val name = (if (p == target) "→ " else "") + stringResource(p.label)
         val set: (Int) -> Unit = { change(d.edit(p, it)) }
         val reset: () -> Unit = { change(d.edit(p, null)) }
         val options = when (p) {
@@ -259,5 +260,6 @@ private fun EditorSection(group: Int, d: ThemeDraft, night: Boolean, change: (Th
                 when (p) { STROKE -> 100; WEIGHT -> 50; DELAY -> 250; else -> 1 }, reset, set)
         }
     }
+    if (group == 0 && !colorsFirst) ColorTools(d, night, change)
     if (group == 4) Text(stringResource(R.string.haptic_hint), color = sub)
 }

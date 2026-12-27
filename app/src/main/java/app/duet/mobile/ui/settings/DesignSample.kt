@@ -53,7 +53,7 @@ private fun variableFont(id: Int, weight: Int, width: Int? = null, filled: Boole
     }
 
 @Composable
-private fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean = false): TextStyle {
+internal fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean = false): TextStyle {
     val index = get(font).takeIf { it >= 0 } ?: get(FONT)
     val weight = get(WEIGHT) + if (bold) 100 else 0
     val scaled = size * get(SIZE) / 100f
@@ -62,7 +62,7 @@ private fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean =
 }
 
 @Composable
-private fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false) {
+internal fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false) {
     val fill = when (get(FILL)) { 0 -> active; 1 -> true; else -> false }
     val weight = get(STROKE)
     val family = variableFont(symbols[get(STYLE)], weight, filled = fill)
@@ -71,7 +71,7 @@ private fun ThemeDraft.Symbol(code: Int, color: Color, active: Boolean = false) 
         fontFamily = family, fontWeight = FontWeight(weight), lineHeight = size, maxLines = 1)
 }
 
-private fun ThemeDraft.duration(key: Param): Int {
+internal fun ThemeDraft.duration(key: Param): Int {
     if (get(ECONOMY) == 1 || get(key) == 0) return 0
     return listOf(0, 80, 175, 300)[get(ANIMATION)] * 100 / get(SPEED)
 }
@@ -138,7 +138,7 @@ internal fun DesignSample(d: ThemeDraft, section: Int = -1) {
     }
 }
 
-private fun Modifier.sampleMarquee(d: ThemeDraft): Modifier = with(d) {
+internal fun Modifier.sampleMarquee(d: ThemeDraft): Modifier = with(d) {
     if (get(SCROLL) == 0 || get(ANIMATION) == 0 || get(ECONOMY) == 1 ||
         !android.animation.ValueAnimator.areAnimatorsEnabled()) return@with this@sampleMarquee
     this@sampleMarquee.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = get(DELAY),
@@ -159,7 +159,7 @@ private fun ThemeDraft.FontSample(c: DuetColors) {
 }
 
 @Composable
-private fun ThemeDraft.SymbolSample(c: DuetColors) {
+internal fun ThemeDraft.SymbolSample(c: DuetColors) {
     // Keep an actual-size row and magnify corners for comparing the families.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         Symbol(0xe8b6, c.text)

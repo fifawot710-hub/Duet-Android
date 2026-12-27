@@ -42,12 +42,13 @@ private val Look.titleId get() = when (this) {
 internal fun AppearancePreview(settings: InterfaceSettings) {
     var edit by rememberSaveable { mutableStateOf<String?>(null) }
     val applied = settings.design
-    Text(stringResource(R.string.editor_hint), color = classic.muted, style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.editor_hint), color = LocalDuetColors.current.muted, style = MaterialTheme.typography.bodyMedium)
     Button(onClick = { edit = applied.encode() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         Icon(PlayerIcons.Palette, null)
         Spacer(Modifier.width(10.dp))
         Text(stringResource(R.string.customize))
     }
+    ScreenEditor()
     Text(stringResource(R.string.preset_hint), style = MaterialTheme.typography.titleMedium)
     Options(Look.entries, applied.preset, { stringResource(it.titleId) }, {
         edit = ThemeDraft(it).encode()
@@ -60,7 +61,7 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
             else -> R.string.look_light
         }
         Text(stringResource(R.string.custom_design, stringResource(mode)),
-            color = classic.muted, style = MaterialTheme.typography.bodyMedium)
+            color = LocalDuetColors.current.muted, style = MaterialTheme.typography.bodyMedium)
     }
     DesignSample(applied)
     settings.previous?.let { old ->
@@ -69,7 +70,9 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
         }
     }
     edit?.let { raw ->
-        DesignEditor(raw, applied) { edit = null }
+        CompositionLocalProvider(LocalDesign provides ThemeDraft(Look.CLASSIC), LocalDuetColors provides classic) {
+            DuetAppearance(Look.CLASSIC, true, classic) { DesignEditor(raw, applied) { edit = null } }
+        }
     }
     HorizontalDivider()
     Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium)
@@ -80,7 +83,7 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
             AppLanguage.ENGLISH -> R.string.language_en
         })
     }, AppSettingsStore::setLanguage)
-    Text(stringResource(R.string.language_info), color = classic.muted, style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.language_info), color = LocalDuetColors.current.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -101,17 +104,17 @@ private fun <T> Options(
             )
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(radius))
-                    .background(if (selected) classic.accent else classic.surface)
+                    .background(if (selected) LocalDuetColors.current.accent else LocalDuetColors.current.surface)
                     .selectable(selected, role = Role.RadioButton) { onPick(option) }
                     .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (selected) {
-                    Icon(Icons.Default.Check, null, tint = classic.onAccent)
+                    Icon(Icons.Default.Check, null, tint = LocalDuetColors.current.onAccent)
                     Spacer(Modifier.width(4.dp))
                 }
-                Text(title(option), color = if (selected) classic.onAccent else classic.text,
+                Text(title(option), color = if (selected) LocalDuetColors.current.onAccent else LocalDuetColors.current.text,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     style = MaterialTheme.typography.labelLarge)
             }

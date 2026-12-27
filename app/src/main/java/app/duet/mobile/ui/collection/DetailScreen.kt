@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.collection
 
+import app.duet.mobile.ui.theme.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -13,6 +14,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
+import app.duet.mobile.ui.components.trackCard
+import app.duet.mobile.ui.components.TrackPrefix
+import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.settings.ScreenOpt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +139,7 @@ internal fun DetailScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Color(0xFFF6F4FC))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = ink)
             }
             Text(
                 text = when {
@@ -175,7 +180,7 @@ internal fun DetailScreen(
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(
                             text = detail.title,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
@@ -225,7 +230,7 @@ internal fun DetailScreen(
                         ) {
                             Icon(PlayerIcons.Shuffle, null, tint = sky, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Вперемешку", color = Color(0xFFF6F4FC))
+                            Text("Вперемешку", color = ink)
                         }
                     }
                 }
@@ -290,6 +295,7 @@ internal fun DetailScreen(
                 var menuOpen by remember(track.key) { mutableStateOf(false) }
 
                 SwipeableTrackRow(
+                    eligible = playable,
                     swipeRightEnabled = swipeRightPlayNext && playable,
                     swipeLeftEnabled = swipeLeftAddEnd && playable,
                     onSwipeRight = { onPlayNext(track) },
@@ -299,7 +305,7 @@ internal fun DetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rounded)
-                            .background(if (isCurrent) sky.copy(alpha = 0.14f) else paper)
+
                             .then(if (playable || isCurrent) Modifier.clickable {
                                 if (isCurrent) {
                                     onTogglePlayPause()
@@ -308,16 +314,17 @@ internal fun DetailScreen(
                                     onPlayTracks(playableTracks, playIdx, false)
                                 }
                             } else Modifier)
-                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                            .trackCard(isCurrent),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CoverArt(
+                        TrackPrefix(track.source)
+                        if (screens[ScreenOpt.ART] == 1) CoverArt(
                             coverUrl = dlRow?.coverLocalPath?.takeIf { it.isNotBlank() } ?: track.coverUrl,
                             source = track.source,
-                            size = 44.dp,
+                            size = when (screens[ScreenOpt.DENSITY]) { 1 -> 36.dp; 3 -> 30.dp; else -> 44.dp },
                             cornerRadius = 10.dp,
                             enabled = playable,
-                            showSourceBadge = true
+                            showSourceBadge = screens[ScreenOpt.SOURCE] == 0
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                             val titlePrefix = when {
@@ -326,10 +333,11 @@ internal fun DetailScreen(
                                 else -> ""
                             }
                             Text(
-                                text = titlePrefix + track.title,
+                                text = (if (screens[ScreenOpt.PLAYING] == 1) titlePrefix else "") + track.title,
+                                style = design.sampleType(design[app.duet.mobile.settings.Param.TITLE], app.duet.mobile.settings.Param.TITLEFONT),
                                 color = when {
                                     isCurrent -> sky
-                                    playable -> Color(0xFFF6F4FC)
+                                    playable -> ink
                                     else -> sub.copy(alpha = 0.65f)
                                 },
                                 fontSize = 15.sp,
@@ -372,7 +380,7 @@ internal fun DetailScreen(
                                 color = sky
                             )
                         }
-                        Text(
+                        if (screens[ScreenOpt.TIME] == 1) Text(
                             text = clock(track.duration),
                             color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
                             fontSize = 12.sp
@@ -390,7 +398,7 @@ internal fun DetailScreen(
                                 Icon(
                                     imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
                                     contentDescription = null,
-                                    tint = if (liked) Color(0xFFFF5C8A) else sub,
+                                    tint = if (liked) LocalPaint.current?.get(app.duet.mobile.settings.PaintRole.LIKE) ?: sky else sub,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -399,7 +407,7 @@ internal fun DetailScreen(
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 if (playable) {
                                     DropdownMenuItem(
                                         text = { Text("Играть следующим") },

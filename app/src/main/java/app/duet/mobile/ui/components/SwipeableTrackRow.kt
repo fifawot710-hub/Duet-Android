@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -31,6 +32,7 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun SwipeableTrackRow(
+    eligible: Boolean,
     swipeRightEnabled: Boolean,
     swipeLeftEnabled: Boolean,
     onSwipeRight: () -> Unit,
@@ -38,7 +40,11 @@ internal fun SwipeableTrackRow(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    if (!swipeRightEnabled && !swipeLeftEnabled) {
+    val right = screens[app.duet.mobile.settings.ScreenOpt.RIGHT]
+    val left = screens[app.duet.mobile.settings.ScreenOpt.LEFTROW]
+    val allowRight = eligible && (if (right == 0) swipeRightEnabled else right != 1)
+    val allowLeft = eligible && (if (left == 0) swipeLeftEnabled else left != 1)
+    if (!allowRight && !allowLeft) {
         content()
         return
     }
@@ -55,14 +61,14 @@ internal fun SwipeableTrackRow(
         targetValue = if (dragging) rawOffset else 0f,
         label = "swipeRowOffset"
     )
-    val latestRight by rememberUpdatedState(onSwipeRight)
-    val latestLeft by rememberUpdatedState(onSwipeLeft)
+    val latestRight by rememberUpdatedState(if (right == 3) onSwipeLeft else onSwipeRight)
+    val latestLeft by rememberUpdatedState(if (left == 2) onSwipeRight else onSwipeLeft)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(rounded)
-            .pointerInput(swipeRightEnabled, swipeLeftEnabled) {
+            .pointerInput(allowRight, allowLeft) {
                 detectHorizontalDragGestures(
                     onDragStart = {
                         dragging = true
@@ -70,8 +76,8 @@ internal fun SwipeableTrackRow(
                         armed = false
                     },
                     onDragEnd = {
-                        val firedRight = swipeRightEnabled && rawOffset >= thresholdPx
-                        val firedLeft = swipeLeftEnabled && rawOffset <= -thresholdPx
+                        val firedRight = allowRight && rawOffset >= thresholdPx
+                        val firedLeft = allowLeft && rawOffset <= -thresholdPx
                         dragging = false
                         rawOffset = 0f
                         armed = false
@@ -85,8 +91,8 @@ internal fun SwipeableTrackRow(
                     }
                 ) { change, dragAmount ->
                     val next = (rawOffset + dragAmount).coerceIn(
-                        if (swipeLeftEnabled) -maxOffsetPx else 0f,
-                        if (swipeRightEnabled) maxOffsetPx else 0f
+                        if (allowLeft) -maxOffsetPx else 0f,
+                        if (allowRight) maxOffsetPx else 0f
                     )
                     if (next != 0f || rawOffset != 0f) {
                         change.consume()
@@ -113,7 +119,7 @@ internal fun SwipeableTrackRow(
                 contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(
-                    text = if (isRight) "Следующим" else "В конец очереди",
+                    text = if (if (isRight) right != 3 else left == 2) "Следующим" else "В конец очереди",
                     color = textColor,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold

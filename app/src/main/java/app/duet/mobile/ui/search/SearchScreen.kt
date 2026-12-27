@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.search
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +16,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import app.duet.mobile.ui.components.trackCard
+import app.duet.mobile.ui.components.TrackPrefix
+import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.settings.ScreenOpt
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -295,6 +300,7 @@ internal fun SearchScreen(
                 var menuOpen by remember(track.key) { mutableStateOf(false) }
 
                 SwipeableTrackRow(
+                    eligible = playable,
                     swipeRightEnabled = swipeRightPlayNext && playable,
                     swipeLeftEnabled = swipeLeftAddEnd && playable,
                     onSwipeRight = { onPlayNext(track) },
@@ -304,7 +310,7 @@ internal fun SearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rounded)
-                            .background(if (isCurrent) sky.copy(alpha = 0.14f) else paper)
+
                             .then(if (playable || isCurrent) Modifier.clickable {
                                 focus.clearFocus()
                                 if (isCurrent) {
@@ -313,16 +319,17 @@ internal fun SearchScreen(
                                     onPlayTrack(track)
                                 }
                             } else Modifier)
-                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                            .trackCard(isCurrent),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CoverArt(
+                        TrackPrefix(track.source)
+                        if (screens[ScreenOpt.ART] == 1) CoverArt(
                             coverUrl = track.coverUrl,
                             source = track.source,
-                            size = 44.dp,
+                            size = when (screens[ScreenOpt.DENSITY]) { 1 -> 36.dp; 3 -> 30.dp; else -> 44.dp },
                             cornerRadius = 10.dp,
                             enabled = playable,
-                            showSourceBadge = true
+                            showSourceBadge = screens[ScreenOpt.SOURCE] == 0
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                             val titlePrefix = when {
@@ -331,10 +338,11 @@ internal fun SearchScreen(
                                 else -> ""
                             }
                             Text(
-                                text = titlePrefix + track.title,
+                                text = (if (screens[ScreenOpt.PLAYING] == 1) titlePrefix else "") + track.title,
+                                style = design.sampleType(design[app.duet.mobile.settings.Param.TITLE], app.duet.mobile.settings.Param.TITLEFONT),
                                 color = when {
                                     isCurrent -> sky
-                                    playable -> Color(0xFFF6F4FC)
+                                    playable -> ink
                                     else -> sub.copy(alpha = 0.65f)
                                 },
                                 fontSize = 15.sp,
@@ -362,7 +370,7 @@ internal fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
+                        if (screens[ScreenOpt.TIME] == 1) Text(
                             text = clock(track.duration),
                             color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
                             fontSize = 12.sp
@@ -379,7 +387,7 @@ internal fun SearchScreen(
                             Icon(
                                 imageVector = if (liked) PlayerIcons.HeartFilled else PlayerIcons.HeartOutline,
                                 contentDescription = null,
-                                tint = if (liked) Color(0xFFFF5C8A) else sub,
+                                tint = if (liked) LocalPaint.current?.get(app.duet.mobile.settings.PaintRole.LIKE) ?: sky else sub,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -395,7 +403,7 @@ internal fun SearchScreen(
                                 ) {
                                     Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
                                 }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(
                                         text = { Text("Играть следующим") },
                                         onClick = { menuOpen = false; onPlayNext(track) }
@@ -467,7 +475,7 @@ internal fun SearchScreen(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             text = pl.title,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -508,7 +516,7 @@ internal fun SearchScreen(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             text = alb.title,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -549,7 +557,7 @@ internal fun SearchScreen(
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(
                             text = art.name,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -576,7 +584,7 @@ private fun SectionHeader(
     ) {
         Text(
             text = title,
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)

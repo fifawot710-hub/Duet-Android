@@ -1,5 +1,10 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.settings.*
+import app.duet.mobile.ui.settings.Symbol
+import app.duet.mobile.ui.settings.sampleMarquee
+import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,13 +46,17 @@ internal fun MiniPlayer(
 ) {
     val swipeThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
     var dragTotal by remember { mutableFloatStateOf(0f) }
-    val shape = RoundedCornerShape(16.dp)
+    val variant = screens[ScreenOpt.MINI]
+    val swipe = screens[ScreenOpt.SWIPE] == 1
+    val joined = variant == 3
+    val shape = RoundedCornerShape(if (variant == 1 || joined) 0.dp else design.radius(Param.MINI).dp)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .pointerInput(onExpand) {
+            .padding(horizontal = if (variant == 1 || joined) 0.dp else 10.dp, vertical = if (variant == 2 || joined) 0.dp else 6.dp)
+            .pointerInput(onExpand, swipe) {
+                if (!swipe) return@pointerInput
                 detectVerticalDragGestures(
                     onDragStart = { dragTotal = 0f },
                     onDragEnd = { dragTotal = 0f },
@@ -61,12 +70,15 @@ internal fun MiniPlayer(
                 }
             },
         shape = shape,
-        color = Color(0xFF1F2130),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-        shadowElevation = 6.dp
+        color = if (joined) LocalPaint.current?.get(PaintRole.NAV) ?: panel else raised,
+        border = if (joined) null else BorderStroke(1.dp, ink.copy(alpha = 0.08f)),
+        shadowElevation = if (joined) 0.dp else design[Param.SHADOW].dp
     ) {
         Column(Modifier.clip(shape)) {
-            MiniPlayerProgressBar(
+            @Composable fun Progress() {
+            if (screens[ScreenOpt.SEEK] == 2) FullPlayerSeekSection(player,state.playing,state.seekable,
+                state.seedPos,state.duration,state.index,mini = true)
+            else if (screens[ScreenOpt.SEEK] == 1) MiniPlayerProgressBar(
                 player = player,
                 playing = state.playing,
                 buffering = state.buffering,
@@ -74,6 +86,8 @@ internal fun MiniPlayer(
                 duration = state.duration
             )
 
+            }
+            if (screens[ScreenOpt.BOTTOM] == 0) Progress()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -92,19 +106,20 @@ internal fun MiniPlayer(
                         .padding(vertical = 2.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CoverArt(
+                    if (screens[ScreenOpt.THUMB] == 1) CoverArt(
                         coverUrl = state.currentCoverUrl,
                         source = state.currentService,
-                        size = 44.dp,
-                        cornerRadius = 10.dp,
+                        size = if (variant == 2) 34.dp else 44.dp,
+                        cornerRadius = design.radius(Param.COVER).dp,
                         showSourceBadge = true
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = state.currentTitle.ifBlank { "Без названия" },
-                            color = Color(0xFFF6F4FC),
-                            fontSize = 14.sp,
+                            color = ink,
+                            style = design.sampleType(design[Param.TITLE],Param.TITLEFONT,true),
+                            modifier = Modifier.sampleMarquee(design),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -112,7 +127,7 @@ internal fun MiniPlayer(
                         val subtitle = state.currentArtist.ifBlank {
                             state.currentService?.label.orEmpty()
                         }
-                        if (subtitle.isNotEmpty()) {
+                        if (variant != 2 && screens[ScreenOpt.SUBTITLE] == 1 && subtitle.isNotEmpty()) {
                             Text(
                                 text = subtitle,
                                 color = sub,
@@ -124,35 +139,30 @@ internal fun MiniPlayer(
                     }
                 }
 
-                IconButton(
-                    onClick = { togglePlayPause(player) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" }
-                ) {
-                    Icon(
-                        imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color(0xFFF6F4FC),
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { skipToNext(player) },
-                    enabled = state.canNext,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .semantics { contentDescription = "Следующий трек" }
-                ) {
-                    Icon(
-                        imageVector = PlayerIcons.SkipNext,
-                        contentDescription = null,
-                        tint = if (state.canNext) Color(0xFFF6F4FC) else sub.copy(alpha = 0.4f),
-                        modifier = Modifier.size(26.dp)
-                    )
+                screens[ControlSet.MINI].active.forEach { id ->
+                    val enabled = id != 2 || state.canNext
+                    val label = when(id) {
+                        0 -> "Предыдущий трек"
+                        1 -> if (state.playing) "Пауза" else "Играть"
+                        else -> "Следующий трек"
+                    }
+                    val style = screens[ScreenOpt.MINISTYLE]
+                    IconButton(onClick = {
+                        when(id) {
+                            0 -> skipToPrevious(player)
+                            1 -> togglePlayPause(player)
+                            else -> skipToNext(player)
+                        }
+                    }, enabled = enabled, modifier = Modifier.size(48.dp)
+                        .background(if (style == 0) Color.Transparent else LocalDuetColors.current.selected,
+                            RoundedCornerShape(if (style == 1) 24.dp else design.radius(Param.BUTTON).dp))
+                        .semantics { contentDescription = label }) {
+                        design.Symbol(when(id) { 0 -> 0xe045; 1 -> if (state.playing) 0xe034 else 0xe037; else -> 0xe044 },
+                            if (enabled) ink else sub.copy(alpha=.45f), id == 1)
+                    }
                 }
             }
+            if (screens[ScreenOpt.BOTTOM] != 0) Progress()
         }
     }
 }
@@ -169,7 +179,7 @@ private fun MiniPlayerProgressBar(
         LinearProgressIndicator(
             modifier = Modifier.fillMaxWidth().height(2.5.dp),
             color = sky,
-            trackColor = Color.White.copy(alpha = 0.08f)
+            trackColor = ink.copy(alpha = 0.08f)
         )
     } else {
         val pos = rememberLivePositionMs(player, playing, seedPos, intervalMs = 500L)
@@ -178,7 +188,7 @@ private fun MiniPlayerProgressBar(
             Modifier
                 .fillMaxWidth()
                 .height(2.5.dp)
-                .background(Color.White.copy(alpha = 0.08f))
+                .background(ink.copy(alpha = 0.08f))
         ) {
             Box(
                 Modifier

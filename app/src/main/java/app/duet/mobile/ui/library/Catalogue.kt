@@ -1,5 +1,7 @@
 package app.duet.mobile.ui.library
 
+import androidx.compose.ui.semantics.*
+import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -9,6 +11,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import app.duet.mobile.ui.components.trackCard
+import app.duet.mobile.ui.components.TrackPrefix
+import app.duet.mobile.ui.settings.sampleType
+import app.duet.mobile.settings.ScreenOpt
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -132,7 +139,7 @@ internal fun ColumnScope.Catalogue(
                 }
                 Text(
                     text = "Добро пожаловать в Дуэт",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -177,7 +184,8 @@ internal fun ColumnScope.Catalogue(
     }
     fun reset() { scope.launch { state.scrollToItem(0) } }
     if (library.syncing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 6.dp).height(2.dp))
-    TextField(
+    val hideSearch by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 } }
+    if (screens[ScreenOpt.PIN] == 1 || !hideSearch || query.isNotEmpty()) TextField(
         query, { onQuery(it); reset() }, Modifier.fillMaxWidth(), singleLine = true,
         leadingIcon = { Icon(Icons.Default.Search, null) },
         trailingIcon = {
@@ -193,6 +201,19 @@ internal fun ColumnScope.Catalogue(
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
         )
     )
+    if (screens[ScreenOpt.FAST] == 1 && results.size >= 100) {
+        var dragging by remember(results) { mutableStateOf<Float?>(null) }
+        val pos by remember(state) { derivedStateOf { state.firstVisibleItemIndex } }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(((dragging?.toInt() ?: pos) + 1).coerceAtMost(results.size).toString() + " / " + results.size,
+                style = MaterialTheme.typography.labelMedium, color = sub)
+            Slider(state = app.duet.mobile.ui.components.controlledSliderState(dragging ?: pos.toFloat(), 0f..results.lastIndex.toFloat()), onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    dragging?.let { scope.launch { state.scrollToItem(it.toInt()) } }
+                    dragging = null
+                }, modifier = Modifier.weight(1f).semantics { contentDescription = "Быстрая прокрутка" })
+        }
+    }
     val showLocalChip = hasLocalFolders || (library.counts[Source.LOCAL] ?: 0) > 0 || filter == Source.LOCAL
     val filterOptions = remember(showLocalChip) {
         buildList {
@@ -238,7 +259,7 @@ internal fun ColumnScope.Catalogue(
                         text = {
                             Text(
                                 text = (if (option == librarySort) "✓ " else "") + option.label,
-                                color = if (option == librarySort) sky else Color(0xFFF6F4FC),
+                                color = if (option == librarySort) sky else ink,
                                 fontWeight = if (option == librarySort) FontWeight.SemiBold else FontWeight.Normal
                             )
                         },
@@ -389,7 +410,7 @@ internal fun ColumnScope.Catalogue(
             contentPadding = PaddingValues(bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            items(results, key = { it.key }) { track ->
+            itemsIndexed(results, key = { _, t -> t.key }) { position, track ->
                 val dlRow = downloads.byTrackKey[track.key]
                 val isDownloaded = dlRow?.status == DOWNLOAD_STATUS_DONE
                 val isDownloading = dlRow?.status == DOWNLOAD_STATUS_DOWNLOADING || dlRow?.status == DOWNLOAD_STATUS_QUEUED
@@ -402,6 +423,7 @@ internal fun ColumnScope.Catalogue(
                 var menuOpen by remember(track.key) { mutableStateOf(false) }
 
                 SwipeableTrackRow(
+                    eligible = canQueue,
                     swipeRightEnabled = swipeRightPlayNext && canQueue,
                     swipeLeftEnabled = swipeLeftAddEnd && canQueue,
                     onSwipeRight = { playNext(track) },
@@ -411,7 +433,7 @@ internal fun ColumnScope.Catalogue(
                         Modifier
                             .fillMaxWidth()
                             .clip(rounded)
-                            .background(if (isCurrent) sky.copy(alpha = 0.14f) else paper)
+
                             .then(
                                 if (canPlay || isCurrent || canRescue) Modifier.clickable {
                                     focus.clearFocus()
@@ -422,16 +444,17 @@ internal fun ColumnScope.Catalogue(
                                     }
                                 } else Modifier
                             )
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            .trackCard(isCurrent),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CoverArt(
+                        TrackPrefix(track.source, position + 1)
+                        if (screens[ScreenOpt.ART] == 1) CoverArt(
                             coverUrl = dlRow?.coverLocalPath?.takeIf { it.isNotBlank() } ?: track.coverUrl,
                             source = track.source,
-                            size = 44.dp,
+                            size = when (screens[ScreenOpt.DENSITY]) { 1 -> 36.dp; 3 -> 30.dp; else -> 44.dp },
                             cornerRadius = 12.dp,
                             enabled = playable || canRescue,
-                            showSourceBadge = true,
+                            showSourceBadge = screens[ScreenOpt.SOURCE] == 0,
                             label = if (!playable) "Недоступен: ${track.title}" else null
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -441,14 +464,15 @@ internal fun ColumnScope.Catalogue(
                                 else -> ""
                             }
                             Text(
-                                text = titlePrefix + track.title,
+                                text = (if (screens[ScreenOpt.PLAYING] == 1) titlePrefix else "") + track.title,
+                                style = design.sampleType(design[app.duet.mobile.settings.Param.TITLE], app.duet.mobile.settings.Param.TITLEFONT),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                                 color = when {
                                     isCurrent -> sky
                                     playable -> Color.Unspecified
-                                    canRescue -> Color(0xFFD5D2E3)
+                                    canRescue -> ink
                                     else -> sub.copy(alpha = 0.65f)
                                 }
                             )
@@ -491,7 +515,7 @@ internal fun ColumnScope.Catalogue(
                                 color = sky
                             )
                         }
-                        Text(
+                        if (screens[ScreenOpt.TIME] == 1) Text(
                             clock(track.duration),
                             color = if (isCurrent) sky else if (playable) sub else sub.copy(alpha = 0.5f),
                             fontSize = 13.sp,
@@ -504,7 +528,7 @@ internal fun ColumnScope.Catalogue(
                             ) {
                                 Icon(Icons.Default.MoreVert, "Действия с треком: ${track.title}", tint = sub)
                             }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 if (canQueue) {
                                     DropdownMenuItem(
                                         text = { Text("Играть следующим") },

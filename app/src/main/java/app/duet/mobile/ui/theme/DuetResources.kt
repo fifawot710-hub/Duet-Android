@@ -11,10 +11,15 @@ import app.duet.mobile.settings.AppLanguage
 // Override UI strings without replacing the Activity, its controller or the app's network locale.
 @Composable
 internal fun DuetResources(language: AppLanguage, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalResources provides languageResources(language), content = content)
+}
+
+@Composable
+internal fun languageResources(language: AppLanguage): android.content.res.Resources {
     val context = LocalContext.current
     val current = LocalConfiguration.current
     val system = LocalResources.current
-    val resources = remember(context, current, system, language) {
+    return remember(context, current, system, language) {
         if (language == AppLanguage.SYSTEM) system
         else {
             val config = Configuration(current)
@@ -22,5 +27,4 @@ internal fun DuetResources(language: AppLanguage, content: @Composable () -> Uni
             context.createConfigurationContext(config).resources
         }
     }
-    CompositionLocalProvider(LocalResources provides resources, content = content)
 }

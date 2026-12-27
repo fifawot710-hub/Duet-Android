@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.settings
 
+import app.duet.mobile.ui.theme.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,7 +120,7 @@ internal fun OfflineSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Оффлайн-режим",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -136,7 +137,7 @@ internal fun OfflineSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -145,7 +146,7 @@ internal fun OfflineSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Автоматически переходить в оффлайн, если нет сети",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -162,7 +163,7 @@ internal fun OfflineSettingsContent(
             )
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -171,7 +172,7 @@ internal fun OfflineSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Играть скачанное вместо интернета",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -211,7 +212,7 @@ internal fun OfflineSettingsContent(
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
                     text = "Скачивать только по Wi-Fi",
-                    color = Color(0xFFF6F4FC),
+                    color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -238,7 +239,7 @@ internal fun OfflineSettingsContent(
         ) {
             Text(
                 text = "Скачано: ${trackCountLabel(downloads.doneCount)} · ${formatBytes(downloads.totalBytes)}",
-                color = Color(0xFFE6E4F0),
+                color = ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -329,7 +330,7 @@ internal fun OfflineSettingsContent(
                     onClick = { confirmClearDownloads = true },
                     modifier = Modifier.heightIn(min = 44.dp)
                 ) {
-                    Text("Удалить всё", color = Color(0xFFFF7A90))
+                    Text("Удалить всё", color = alertInk)
                 }
             }
         }
@@ -349,7 +350,7 @@ internal fun OfflineSettingsContent(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = row.title,
-                            color = Color(0xFFF6F4FC),
+                            color = ink,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -486,7 +487,7 @@ internal fun OfflineSettingsContent(
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(
                                     text = folder.displayName,
-                                    color = Color(0xFFF6F4FC),
+                                    color = ink,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -540,11 +541,11 @@ internal fun OfflineSettingsContent(
             }
         }
 
-        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color.White.copy(alpha = 0.07f))
+        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
             text = "Отсекать короткие звуки и рингтоны",
-            color = Color(0xFFF6F4FC),
+            color = ink,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium
         )
@@ -602,7 +603,7 @@ internal fun OfflineSettingsContent(
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Text(
                                     text = opt.label,
-                                    color = if (selected) mint else Color(0xFFF6F4FC),
+                                    color = if (selected) mint else ink,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -649,7 +650,7 @@ internal fun OfflineSettingsContent(
                         }
                     }
                 ) {
-                    Text("Удалить", color = Color(0xFFFF7A90))
+                    Text("Удалить", color = alertInk)
                 }
             },
             dismissButton = {
