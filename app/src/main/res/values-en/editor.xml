@@ -67,13 +67,13 @@
     <string name="opt_size">Text scale</string>
     <string name="opt_weight">Weight</string>
     <string name="opt_width">Roboto Flex width</string>
-    <string name="opt_line">Line height</string>
+    <string name="opt_line">Line height, %</string>
     <string name="opt_heading">Player heading</string>
     <string name="opt_title">Title</string>
     <string name="opt_artist">Artist</string>
     <string name="opt_scroll">Scroll long titles</string>
     <string name="opt_delay">Delay, ms</string>
-    <string name="opt_velocity">Scroll speed</string>
+    <string name="opt_velocity">Scroll speed, dp/s</string>
     <string name="opt_style">Icon style</string>
     <string name="opt_fill">Fill</string>
     <string name="opt_stroke">Icon weight</string>
@@ -90,7 +90,7 @@
     <string name="opt_shadow">Shadow</string>
     <string name="opt_opacity">Opacity</string>
     <string name="opt_animation">Motion</string>
-    <string name="opt_speed">Speed</string>
+    <string name="opt_speed">Speed, %</string>
     <string name="opt_bounce">Bounce</string>
     <string name="opt_transition">Screen transitions</string>
     <string name="opt_art">Artwork changes</string>
@@ -118,4 +118,8 @@
     <string name="role_vk">VK</string>
     <string name="role_ya">Yandex</string>
     <string name="role_file">Local</string>
+    <string name="font_sample_heading">After rain\nBy the sea</string>
+    <string name="font_sample_long">After rain — an evening walk along the coastline · A long title to test scrolling</string>
+    <string name="sample_motion_again">Replay motion</string>
+    <string name="sample_motion_off">Motion disabled. Check animations, economy and Android settings.</string>
 </resources>

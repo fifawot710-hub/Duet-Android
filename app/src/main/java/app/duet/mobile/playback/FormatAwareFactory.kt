@@ -75,8 +75,9 @@ private class DeferredStream(
                 prepareChildSource(Unit, source)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                failure = IOException("Unable to prepare audio")
+            } catch (e: Exception) {
+                failure = app.duet.mobile.core.StreamFailure(
+                    app.duet.mobile.core.StreamStage.PREPARE, "Unable to prepare audio", cause = e)
             }
         }
     }

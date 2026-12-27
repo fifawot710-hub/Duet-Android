@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Raised when a session is gone, so the UI can prompt to reconnect. */
-internal class SessionExpiredError(val service: Source) : IOException("Сессия истекла — войдите в сервис заново")
+internal class SessionExpiredError(val service: Source, val status: Int? = null) : IOException("Сессия истекла — войдите в сервис заново")
 
 internal data class Account(
     val displayName: String,

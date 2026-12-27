@@ -11,6 +11,10 @@ import app.duet.mobile.core.asArray
 import app.duet.mobile.core.asObject
 import app.duet.mobile.core.encodeForm
 import app.duet.mobile.core.http
+import app.duet.mobile.core.StreamFailure
+import app.duet.mobile.core.StreamReason
+import app.duet.mobile.core.StreamStage
+import app.duet.mobile.core.streamStep
 import app.duet.mobile.core.objects
 import app.duet.mobile.core.orEmpty
 import app.duet.mobile.core.text
@@ -390,9 +394,11 @@ internal class YandexApi(@Volatile private var token: String) {
      * so this runs at play time.
      */
     fun streamUrl(trackId: String, preferredBitrateKbps: Int = 192): String {
-        val list = get("/tracks/$trackId/download-info").asArray().objects()
+        val list = streamStep(StreamStage.INFO) {
+            get("/tracks/$trackId/download-info").asArray().objects()
+        }
             .filter { it.text("downloadInfoUrl").isNotEmpty() }
-        if (list.isEmpty()) throw IOException("Яндекс не отдал ссылку на трек")
+        if (list.isEmpty()) throw StreamFailure(StreamStage.INFO, "Яндекс не отдал ссылку на трек", StreamReason.EMPTY)
 
         val candidates = list.map { obj ->
             YandexDownloadCandidate(
@@ -402,17 +408,22 @@ internal class YandexApi(@Volatile private var token: String) {
             )
         }
         val chosen = pickYandexDownloadCandidate(candidates, preferredBitrateKbps)
-            ?: throw IOException("Яндекс не отдал подходящий поток")
+            ?: throw StreamFailure(StreamStage.INFO, "Яндекс не отдал подходящий поток", StreamReason.NO_FORMAT)
 
-        val (status, body) = http("${chosen.url}&format=json", headers = headers())
-        if (status !in 200..299) throw IOException("Яндекс: ошибка $status при получении ссылки")
-        val descriptor = JSONObject(body)
+        val descriptor = streamStep(StreamStage.DESCRIPTOR) {
+            val (status, body) = http(jsonDescriptorUrl(chosen.url), headers = headers())
+            if (status !in 200..299) throw StreamFailure(StreamStage.DESCRIPTOR,
+                "Яндекс: ошибка $status при получении ссылки", StreamReason.HTTP, status)
+            JSONObject(body)
+        }
         val host = descriptor.text("host")
         val path = descriptor.text("path")
         val ts = descriptor.text("ts")
         val s = descriptor.text("s")
-        if (!validMediaDescriptor(host, path, ts) || s.isEmpty()) {
-            throw IOException("Яндекс вернул неполный ответ на запрос ссылки")
+        val issue = if (descriptor.has("error") && host.isEmpty()) StreamReason.RESPONSE
+            else mediaDescriptorIssue(host, path, ts, s)
+        if (issue != null) {
+            throw StreamFailure(StreamStage.DESCRIPTOR, "Не удалось проверить ответ Яндекса", issue)
         }
 
         val sign = MessageDigest.getInstance("MD5")
@@ -441,12 +452,18 @@ internal class YandexApi(@Volatile private var token: String) {
         path: String, method: String = "GET", extra: Map<String, String> = emptyMap(), body: String? = null
     ): Any? {
         val (status, text) = http("$BASE$path", method, headers() + extra, body)
-        if (status == 401 || status == 403) throw SessionExpiredError(Source.YANDEX)
-        if (status !in 200..299) throw IOException("Яндекс.Музыка: ошибка $status")
+        if (status == 401 || status == 403) throw SessionExpiredError(Source.YANDEX, status)
+        if (status !in 200..299) {
+            if (path.endsWith("/download-info")) throw StreamFailure(StreamStage.INFO,
+                "Яндекс.Музыка: ошибка $status", StreamReason.HTTP, status)
+            throw IOException("Яндекс.Музыка: ошибка $status")
+        }
 
         val payload = JSONObject(text)
         if (payload.has("error")) {
             val error = payload.optJSONObject("error")?.text("message")?.ifEmpty { null }
+            if (path.endsWith("/download-info")) throw StreamFailure(StreamStage.INFO,
+                "Яндекс.Музыка вернула ошибку", StreamReason.RESPONSE)
             throw IOException(error ?: "Яндекс.Музыка вернула ошибку")
         }
         return payload.opt("result")
@@ -582,13 +599,43 @@ internal fun buildYandexWaveTuning(
     return WaveTuning(values = values, groups = groups)
 }
 
+// The same field occurs in both full and preview responses. Preserve leading zeros and case.
+internal fun validMediaTimestamp(value: String): Boolean =
+    value.length in 1..32 && value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
+internal fun validMediaDescriptor(host: String, path: String, timestamp: String): Boolean =
+    addressIssue(host, path, timestamp) == null
+
+internal fun mediaDescriptorIssue(host: String, path: String, timestamp: String, s: String): StreamReason? =
+    addressIssue(host, path, timestamp) ?: if (s.isEmpty()) StreamReason.S_MISSING else null
+
 /** Untrusted descriptor fields must not change the HTTPS authority or escape the path. */
-internal fun validMediaDescriptor(host: String, path: String, timestamp: String): Boolean {
-    if (host.length !in 1..253 || path.length !in 2..8192 || !path.startsWith('/') ||
-        path.startsWith("//") || timestamp.length !in 1..32 || !timestamp.all { it in '0'..'9' }) return false
+private fun addressIssue(host: String, path: String, timestamp: String): StreamReason? {
+    if (host.isEmpty()) return StreamReason.HOST_MISSING
+    if (host.length > 253) return StreamReason.HOST_INVALID
     val normalized = host.lowercase()
-    if (listOf(".yandex.net", ".yandex.ru", ".yandex.com").none { normalized.endsWith(it) }) return false
-    val uri = runCatching { URI("https://$host$path") }.getOrNull() ?: return false
-    return uri.host.equals(host, ignoreCase = true) && uri.rawUserInfo == null && uri.port == -1 &&
-        uri.rawFragment == null && uri.rawQuery == null && uri.path.split('/').none { it == ".." || it == "." }
+    if (listOf(".yandex.net", ".yandex.ru", ".yandex.com").none { normalized.endsWith(it) }) {
+        return StreamReason.HOST_DOMAIN
+    }
+    val origin = runCatching { URI("https://$host") }.getOrNull()
+    if (origin == null || !origin.host.equals(host, ignoreCase = true)) return StreamReason.HOST_INVALID
+    if (path.isEmpty()) return StreamReason.PATH_MISSING
+    if (path.length !in 2..8192 || !path.startsWith('/') || path.startsWith("//")) return StreamReason.PATH_INVALID
+    val uri = runCatching { URI("https://$host$path") }.getOrNull() ?: return StreamReason.PATH_INVALID
+    if (!uri.host.equals(host, ignoreCase = true) || uri.rawUserInfo != null || uri.port != -1 ||
+        uri.rawFragment != null || uri.rawQuery != null || uri.path.split('/').any { it == ".." || it == "." }) {
+        return StreamReason.PATH_INVALID
+    }
+    if (timestamp.isEmpty()) return StreamReason.TS_MISSING
+    if (!validMediaTimestamp(timestamp)) return StreamReason.TS_FORMAT
+    return null
+}
+
+// Keep the original escaped query bytes and never append parameters after a fragment.
+internal fun jsonDescriptorUrl(address: String): String {
+    val base = address.substringBefore('#')
+    val prefix = base.substringBefore('?')
+    val query = base.substringAfter('?', "")
+    val fields = query.split('&').filterNot { it.substringBefore('=') == "format" || it.isEmpty() }
+    return prefix + "?" + (fields + "format=json").joinToString("&")
 }

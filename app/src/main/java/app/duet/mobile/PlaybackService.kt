@@ -20,6 +20,7 @@ import app.duet.mobile.core.WaveMode
 import app.duet.mobile.database.LibraryDatabase
 import app.duet.mobile.database.PersistedQueueItem
 import app.duet.mobile.diagnostics.AudioDiagnostics
+import app.duet.mobile.diagnostics.playbackFailureDetail
 import app.duet.mobile.diagnostics.DiagnosticsLog
 import app.duet.mobile.downloads.DownloadManager
 import app.duet.mobile.local.LocalAudioManager
@@ -252,7 +253,7 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 val key = player.currentMediaItem?.mediaId
                 val srcLabel = key?.let(::itemService)?.name ?: "OTHER"
-                DiagnosticsLog.record("PLAYER", "Error ${error.errorCodeName} source=$srcLabel")
+                DiagnosticsLog.record("PLAYER", "Error ${error.errorCodeName} source=$srcLabel ${playbackFailureDetail(error)}")
             }
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 DiagnosticsLog.record("AUDIO", "AudioSession=$audioSessionId")

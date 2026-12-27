@@ -50,7 +50,7 @@ internal object YandexMusic {
         val s = info.getString("s")
         val host = info.getString("host")
         require(host == "mds.storage.yandex.net" && path.matches(Regex("/rmusic/[a-zA-Z0-9._/-]+")) &&
-            ".." !in path && ts.matches(Regex("[a-fA-F0-9]{1,32}")) && s.matches(Regex("[a-fA-F0-9]{64}")))
+            ".." !in path && validMediaTimestamp(ts) && s.matches(Regex("[a-fA-F0-9]{64}")))
         // Format the descriptor issued by the server, as in Duet desktop / MarshalX download_info.py.
         val input = "XGRlBW9FXlekgbPrRHuSiA" + path.drop(1) + s
         val checksum = MessageDigest.getInstance("MD5").digest(input.toByteArray()).toHexString()

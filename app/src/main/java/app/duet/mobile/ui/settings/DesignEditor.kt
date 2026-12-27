@@ -92,7 +92,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, close: () -> Unit)
                     val pin = maxHeight >= 430.dp &&
                         androidx.compose.ui.platform.LocalDensity.current.fontScale < 1.4f && page >= 0
                     Column {
-                        if (pin && visible) DesignSample(draft, compact = true)
+                        if (pin && visible) DesignSample(draft, section = page)
                         key(page) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,7 +106,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, close: () -> Unit)
                                         }
                                     }
                                 }
-                                if (!pin && (visible || page < 0)) DesignSample(draft, compact = page >= 0)
+                                if (!pin && (visible || page < 0)) DesignSample(draft, section = page)
                                 if (page >= 0) {
                                     TextButton(onClick = { visible = !visible }) {
                                         Text(stringResource(if (visible) R.string.hide_preview else R.string.show_preview))
@@ -152,7 +152,7 @@ internal fun DesignEditor(initial: String, saved: ThemeDraft, close: () -> Unit)
                             scope.launch {
                                 try {
                                     AppSettingsStore.applyDesign(saved, draft)
-                                    close()
+                                    if (page >= 0) page = -1 else close()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) { failure = true }

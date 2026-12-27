@@ -4,6 +4,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -79,11 +81,20 @@ private fun ThemeDraft.Action(label: Int, code: Int, tint: Color, active: Boolea
                               background: Color = Color.Transparent, perform: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val description = stringResource(label)
-    val time = duration(if (code == 0xe87d) HEART else PRESS)
-    val scale by animateFloatAsState(if (active && time > 0) 1.08f else 1f,
+    val heart = code == 0xe87d
+    val time = duration(if (heart) HEART else PRESS)
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(when {
+        time == 0 -> 1f
+        pressed -> .8f
+        active && heart -> 1.18f
+        active -> 1.08f
+        else -> 1f
+    },
         if (time == 0) snap() else spring(dampingRatio = 1f - get(BOUNCE)*.007f,
             stiffness = 110000f / time), label = "button")
-    IconButton(onClick = {
+    IconButton(interactionSource = source, onClick = {
         perform()
         if (get(HAPTIC) == 1) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }, modifier = Modifier.size(48.dp).semantics {
@@ -103,14 +114,105 @@ private fun Modifier.sampleBox(d: ThemeDraft, radiusKey: Param, color: Color, ou
 }
 
 @Composable
-internal fun DesignSample(d: ThemeDraft, compact: Boolean = false) {
+internal fun DesignSample(d: ThemeDraft, section: Int = -1) {
     val night = d.isNight()
     val wallpaper = wallpaperSeed()
     val palette = remember(d, night, wallpaper) {
         val p = d.palette(night, wallpaper)
         if (p.conflicts.isEmpty()) p else d.copy(light = emptyMap(), dark = emptyMap()).palette(night, wallpaper)
     }
-    DuetAppearance(d.preset, night, palette.colors) { d.SampleBody(palette, compact) }
+    DuetAppearance(d.preset, night, palette.colors) {
+        when (section) {
+            1, 2, 4 -> Surface(color = palette.colors.raised, contentColor = palette.colors.text,
+                shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    when (section) {
+                        1 -> d.FontSample(palette.colors)
+                        2 -> d.SymbolSample(palette.colors)
+                        else -> d.MotionSample(palette.colors)
+                    }
+                }
+            }
+            else -> d.SampleBody(palette, section >= 0)
+        }
+    }
+}
+
+private fun Modifier.sampleMarquee(d: ThemeDraft): Modifier = with(d) {
+    if (get(SCROLL) == 0 || get(ANIMATION) == 0 || get(ECONOMY) == 1 ||
+        !android.animation.ValueAnimator.areAnimatorsEnabled()) return@with this@sampleMarquee
+    this@sampleMarquee.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = get(DELAY),
+        repeatDelayMillis = get(DELAY), velocity = get(VELOCITY).dp)
+}
+
+@Composable
+private fun ThemeDraft.FontSample(c: DuetColors) {
+    Text(stringResource(R.string.font_sample_heading), style = sampleType(get(HEADING), TITLEFONT, true),
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val marquee = Modifier.sampleMarquee(this)
+    Text(stringResource(R.string.font_sample_long), marquee, maxLines = 1,
+        style = sampleType(get(TITLE), TITLEFONT, true), overflow = TextOverflow.Ellipsis)
+    Text(artists.first(), color = c.muted, style = sampleType(get(ARTIST), ARTISTFONT), maxLines = 1)
+    if (get(SCROLL) == 1 && marquee == Modifier) {
+        Text(stringResource(R.string.sample_motion_off), color = c.muted)
+    }
+}
+
+@Composable
+private fun ThemeDraft.SymbolSample(c: DuetColors) {
+    // Keep an actual-size row and magnify corners for comparing the families.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Symbol(0xe8b6, c.text)
+        Symbol(0xe045, c.link)
+        Symbol(0xe037, c.link, true)
+        Symbol(0xe044, c.link)
+        Symbol(0xe8b8, c.text)
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        symbols.indices.forEach { index ->
+            val current = index == get(STYLE)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                edit(STYLE, index).edit(ICON, 36).Symbol(0xe044, if (current) c.link else c.muted, true)
+                Text(listOf("Rounded", "Outlined", "Sharp")[index], color = if (current) c.link else c.muted,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                if (current) Box(Modifier.size(32.dp, 3.dp).background(c.link))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeDraft.MotionSample(c: DuetColors) {
+    var replay by remember { mutableIntStateOf(0) }
+    val time = duration(PRESS)
+    val bounce = get(BOUNCE)
+    val progress = remember { Animatable(0f) }
+    val enabled = time > 0 && android.animation.ValueAnimator.areAnimatorsEnabled()
+    LaunchedEffect(enabled, time, bounce, replay) {
+        if (!enabled) {
+            progress.snapTo(if (replay % 2 == 0) 0f else 1f)
+        } else {
+            delay(100)
+            progress.snapTo(0f)
+            progress.animateTo(1f, spring(dampingRatio = 1f - bounce * .007f,
+                stiffness = 110000f / time))
+        }
+    }
+    val haptic = LocalHapticFeedback.current
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+        replay++
+        if (get(HAPTIC) == 1) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.sample_motion_again), Modifier.weight(1f), color = c.link)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val travel = (maxWidth - 44.dp).coerceAtLeast(0.dp) * .68f
+            Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((travel * progress.value).roundToPx(), 0) }
+                .size(44.dp).background(c.accent, RoundedCornerShape(radius(BUTTON).dp)),
+                contentAlignment = Alignment.Center) { Symbol(0xe037, c.onAccent, true) }
+        }
+    }
+    if (!enabled) Text(stringResource(R.string.sample_motion_off), color = c.muted)
 }
 
 @Composable
@@ -140,10 +242,7 @@ private fun ThemeDraft.SampleBody(p: EditorPalette, compact: Boolean) {
     val heart = liked and mark != 0
     val artSize = if (isFull) 146.dp else 42.dp
     val artShape = RoundedCornerShape(radius(COVER).dp)
-    val marquee = if (get(SCROLL) == 1 && duration(LIST) > 0 &&
-        android.animation.ValueAnimator.areAnimatorsEnabled())
-        Modifier.basicMarquee(initialDelayMillis = get(DELAY), velocity = get(VELOCITY).dp)
-        else Modifier
+    val marquee = Modifier.sampleMarquee(this)
     Surface(color = c.background, contentColor = c.text, shape = MaterialTheme.shapes.large) {
         Column(Modifier.fillMaxWidth().padding(if (compact) 6.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(gap)) {

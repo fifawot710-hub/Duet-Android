@@ -67,13 +67,13 @@
     <string name="opt_size">Масштаб текста</string>
     <string name="opt_weight">Толщина</string>
     <string name="opt_width">Ширина Roboto Flex</string>
-    <string name="opt_line">Высота строки</string>
+    <string name="opt_line">Высота строки, %</string>
     <string name="opt_heading">Заголовок плеера</string>
     <string name="opt_title">Название</string>
     <string name="opt_artist">Исполнитель</string>
     <string name="opt_scroll">Бегущая строка</string>
     <string name="opt_delay">Задержка, мс</string>
-    <string name="opt_velocity">Скорость строки</string>
+    <string name="opt_velocity">Скорость строки, dp/с</string>
     <string name="opt_style">Стиль значков</string>
     <string name="opt_fill">Заливка</string>
     <string name="opt_stroke">Толщина значков</string>
@@ -90,7 +90,7 @@
     <string name="opt_shadow">Тень</string>
     <string name="opt_opacity">Непрозрачность</string>
     <string name="opt_animation">Движение</string>
-    <string name="opt_speed">Скорость</string>
+    <string name="opt_speed">Скорость, %</string>
     <string name="opt_bounce">Упругость</string>
     <string name="opt_transition">Переходы экранов</string>
     <string name="opt_art">Смена обложки</string>
@@ -118,4 +118,8 @@
     <string name="role_vk">VK</string>
     <string name="role_ya">Яндекс</string>
     <string name="role_file">Файл</string>
+    <string name="font_sample_heading">После дождя\nУ моря</string>
+    <string name="font_sample_long">После дождя — вечерняя прогулка вдоль побережья · Длинное название для проверки прокрутки</string>
+    <string name="sample_motion_again">Повторить движение</string>
+    <string name="sample_motion_off">Движение отключено. Проверьте анимации, экономию и настройки Android.</string>
 </resources>
