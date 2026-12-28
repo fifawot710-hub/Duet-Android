@@ -374,12 +374,14 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(result)
             }
 
-            override fun onConnect(
+            override fun onConnectAsync(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
-            ): MediaSession.ConnectionResult {
-                val base = super.onConnect(session, controller)
-                val commands = base.availableSessionCommands.buildUpon()
+            ): ListenableFuture<MediaSession.ConnectionResult> {
+                // Keep Media3's controller-specific defaults. The old synchronous
+                // super.onConnect now returns a marker with no player commands.
+                val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                val commands = result.build().availableSessionCommands.buildUpon()
                     .add(cycleRepeat)
                     .add(PlaybackCommands.TOGGLE_SHUFFLE)
                     .add(PlaybackCommands.RESET_SHUFFLE)
@@ -389,10 +391,7 @@ class PlaybackService : MediaSessionService() {
                     .add(PlaybackCommands.STOP_WAVE)
                     .add(PlaybackCommands.WAVE_TUNING_CHANGED)
                     .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailableSessionCommands(commands)
-                    .setAvailablePlayerCommands(base.availablePlayerCommands)
-                    .build()
+                return Futures.immediateFuture(result.setAvailableSessionCommands(commands).build())
             }
 
             override fun onCustomCommand(

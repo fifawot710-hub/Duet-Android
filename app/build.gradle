@@ -1,7 +1,7 @@
 plugins {
-    id 'com.android.application' version '9.3.3'
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.3.20'
-    id 'com.google.devtools.ksp' version '2.3.4'
+    id 'com.android.application' version '9.4.1'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.5.0'
+    id 'com.google.devtools.ksp' version '2.3.16'
 }
 // Gradle test workers on Windows can lose Cyrillic characters in their classpath.
 // Keep compiled artifacts in a dedicated ASCII path for this checkout.
@@ -23,7 +23,7 @@ def hasReleaseSigning = releaseStorePath && file(releaseStorePath).isFile() &&
     releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {
-    namespace 'app.duet.mobile'
+    namespace = 'app.duet.mobile'
     bundle { language { enableSplit = false } }
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
@@ -33,8 +33,8 @@ android {
         minSdk 26
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 36
-        versionCode 48
-        versionName '1.3-a6.1'
+        versionCode 49
+        versionName '1.3-a7'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -54,17 +54,17 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             }
         }
         // Private upgrade for the existing installation. Never use this signer for distribution.
         local {
             initWith release
             debuggable false
-            signingConfig signingConfigs.debug
+            signingConfig = signingConfigs.debug
             matchingFallbacks = ['release']
         }
     }
@@ -73,18 +73,18 @@ ksp {
     arg("room.schemaLocation", file("schemas").absolutePath)
 }
 dependencies {
-    implementation 'androidx.room:room-runtime:2.8.4'
-    ksp 'androidx.room:room-compiler:2.8.4'
-    implementation 'androidx.datastore:datastore-preferences:1.1.7'
+    implementation 'androidx.room:room-runtime:2.8.5'
+    ksp 'androidx.room:room-compiler:2.8.5'
+    implementation 'androidx.datastore:datastore-preferences:1.3.0'
     implementation platform('androidx.compose:compose-bom:2026.12.00')
-    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.activity:activity-compose:1.13.1'
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-core'
-    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
-    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4'
-    implementation 'androidx.media3:media3-session:1.8.0'
-    implementation 'androidx.media3:media3-exoplayer:1.8.0'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1'
+    implementation 'androidx.media3:media3-session:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.2'
     androidTestImplementation 'androidx.test:runner:1.7.0'
     testImplementation 'junit:junit:4.13.2'
 }

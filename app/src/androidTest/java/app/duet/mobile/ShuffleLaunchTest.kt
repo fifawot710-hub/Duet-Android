@@ -63,7 +63,11 @@ class ShuffleLaunchTest {
             return order
         }
         try {
-            main { player.launchQueue(source,3306,false) }
+            main {
+                check(player.isCommandAvailable(androidx.media3.common.Player.COMMAND_CHANGE_MEDIA_ITEMS))
+                check(player.availableSessionCommands.contains(PlaybackCommands.TOGGLE_SHUFFLE))
+                player.launchQueue(source,3306,false)
+            }
             verify("normal",ids,false,ids[3306])
             main { player.launchQueue(source,0,true) }
             val first = verify("library",ids,true)
