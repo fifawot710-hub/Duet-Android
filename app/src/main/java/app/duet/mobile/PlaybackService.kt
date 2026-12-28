@@ -31,6 +31,7 @@ import app.duet.mobile.lyrics.LyricsRepository
 import app.duet.mobile.playback.AudioEffectsController
 import app.duet.mobile.playback.HistoryTracker
 import app.duet.mobile.playback.PlaybackCommands
+import app.duet.mobile.playback.START_SHUFFLED
 import app.duet.mobile.playback.PlaybackRecovery
 import app.duet.mobile.playback.SleepTimerController
 import app.duet.mobile.playback.SleepTimerState
@@ -343,6 +344,36 @@ class PlaybackService : MediaSessionService() {
         player.addListener(persistenceListener)
 
         val callback = object : MediaSession.Callback {
+            override fun onSetMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: List<MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val request = mediaItems.firstOrNull()?.requestMetadata
+                val extras = request?.extras
+                if (controller.uid != applicationInfo.uid || extras?.containsKey(START_SHUFFLED) != true) {
+                    return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+                }
+                // Consume the launch option once. Neither the live nor the saved
+                // playlist should carry a command that can be replayed later.
+                val items = mediaItems.toMutableList()
+                val clean = Bundle(extras).apply { remove(START_SHUFFLED) }
+                items[0] = items[0].buildUpon().setRequestMetadata(
+                    request.buildUpon().setExtras(clean.takeUnless { it.isEmpty }).build()
+                ).build()
+                val original = if (extras.getBoolean(START_SHUFFLED) && items.size > 1) {
+                    (snapshotItems(items.size, items::get) as? QueueContent.Persistable)?.items
+                } else null
+                val result = if (original != null) {
+                    val order = shuffleQueue(items, items.indices.random())
+                    MediaSession.MediaItemsWithStartPosition(order, 0, 0L)
+                } else MediaSession.MediaItemsWithStartPosition(items, startIndex, startPositionMs)
+                persistence.beforeQueueReplacement(original.orEmpty())
+                return Futures.immediateFuture(result)
+            }
+
             override fun onConnect(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo
@@ -1016,32 +1047,41 @@ class PlaybackService : MediaSessionService() {
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
-    override fun readContent(): QueueContent {
-        val count = player.mediaItemCount
-        if (count == 0) return QueueContent.Empty
-        val items = ArrayList<PersistedQueueItem>(count)
-        for (i in 0 until count) {
-            val item = player.getMediaItemAt(i)
-            val key = item.mediaId
-            if (itemService(key) == null) return QueueContent.NonPersistable
-            val metaDuration = item.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
-            val durationMs = if (metaDuration > 0L) metaDuration
-                else if (i == player.currentMediaItemIndex && player.duration > 0L) player.duration
-                else 0L
-            val coverUrl = item.mediaMetadata.artworkUri?.toString()?.takeIf(CoverCache::isSupportedCoverUri)
-            items.add(
-                PersistedQueueItem(
-                    key = key,
-                    title = item.mediaMetadata.title?.toString().orEmpty(),
-                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
-                    durationMs = durationMs,
-                    coverUrl = coverUrl
-                )
+private fun snapshotItems(
+    count: Int,
+    itemAt: (Int) -> MediaItem,
+    currentIndex: Int = -1,
+    currentDuration: Long = 0L
+): QueueContent {
+    if (count == 0) return QueueContent.Empty
+    val items = ArrayList<PersistedQueueItem>(count)
+    for (i in 0 until count) {
+        val item = itemAt(i)
+        val key = item.mediaId
+        if (itemService(key) == null) return QueueContent.NonPersistable
+        val metaDuration = item.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
+        val durationMs = if (metaDuration > 0L) metaDuration
+            else if (i == currentIndex && currentDuration > 0L) currentDuration
+            else 0L
+        val coverUrl = item.mediaMetadata.artworkUri?.toString()?.takeIf(CoverCache::isSupportedCoverUri)
+        items.add(
+            PersistedQueueItem(
+                key = key,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                durationMs = durationMs,
+                coverUrl = coverUrl
             )
-        }
-        return QueueContent.Persistable(items)
+        )
     }
+    return QueueContent.Persistable(items)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class ExoQueuePort(private val player: Player) : QueuePlayerPort {
+    override fun readContent(): QueueContent = snapshotItems(
+        player.mediaItemCount, player::getMediaItemAt, player.currentMediaItemIndex, player.duration
+    )
 
     override fun currentIndex(): Int = player.currentMediaItemIndex
     override fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)

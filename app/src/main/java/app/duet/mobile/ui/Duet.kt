@@ -24,7 +24,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
-import kotlin.random.Random
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -48,7 +47,7 @@ import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.Samples
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.asMediaItem
-import app.duet.mobile.playback.startPlaylist
+import app.duet.mobile.playback.launchQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -247,11 +246,8 @@ fun Duet(
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
-    fun startQueue(items: List<MediaItem>, start: Int) {
-        if (player?.isConnected != true || items.isEmpty()) return
-        player.sendCustomCommand(PlaybackCommands.STOP_WAVE, Bundle.EMPTY)
-        player.sendCustomCommand(PlaybackCommands.RESET_SHUFFLE, Bundle.EMPTY)
-        player.startPlaylist(items, start.coerceIn(0, items.lastIndex))
+    fun startQueue(items: List<MediaItem>, start: Int, shuffled: Boolean = false) {
+        player?.launchQueue(items, start, shuffled)
     }
 
     var searchSelection by remember(activeTab, connected, offlineActive, detail) { mutableStateOf<Track?>(null) }
@@ -289,11 +285,7 @@ fun Duet(
             else t.isDirectlyPlayable(connected, offlineReadyKeys)
         }
         if (playable.isEmpty()) return
-        val idx = if (shuffled) Random.nextInt(playable.size) else start.coerceIn(0, playable.lastIndex)
-        startQueue(playable.map { it.streamSource().asMediaItem() }, idx)
-        if (shuffled && playable.size > 1 && player?.isConnected == true) {
-            player.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE, Bundle.EMPTY)
-        }
+        startQueue(playable.map { it.streamSource().asMediaItem() }, start, shuffled)
     }
 
     fun enqueueNext(track: Track) {

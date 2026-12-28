@@ -228,9 +228,13 @@ internal class QueueStateController(
     }
 
     // An explicit replacement is not a position update, even if all visible keys match.
-    fun beforeQueueReplacement() {
+    fun beforeQueueReplacement(originalOrder: List<PersistedQueueItem> = emptyList()) {
         replacingQueue = true
-        resetShuffle()
+        val wasEnabled = shuffleEnabled
+        // Always replace the baseline, even on a second shuffle of the same library.
+        originalBeforeShuffle = originalOrder
+        shuffleEnabled = originalOrder.size > 1
+        if (wasEnabled != shuffleEnabled) onShuffleChanged(shuffleEnabled)
     }
 
     fun resetShuffle() {

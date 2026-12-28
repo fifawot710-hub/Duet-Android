@@ -170,6 +170,40 @@ class QueuePersistenceTest {
         }
     }
 
+    @Test fun repeatedLibraryShuffleUsesNewOriginalEvenForSameVisibleOrder() {
+        val store = FakeQueueStore()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val player = FakePlayerPort()
+        val ctl = QueueStateController(store, player, scope, Dispatchers.Unconfined)
+        ctl.onSessionsUpdated(bothA, true)
+        val a = PersistedQueueItem("yandex/1", "A", "A", 60000)
+        val b = PersistedQueueItem("vk/-1_1", "B", "B", 60000)
+        val c = PersistedQueueItem("local/test-c", "C", "C", 60000)
+        val live = listOf(c, a, b)
+        player.content = QueueContent.Persistable(live)
+        player.index = 0
+        for (original in listOf(listOf(a,b,c),listOf(b,c,a))) {
+            ctl.beforeQueueReplacement(original)
+            ctl.onTimelineChanged()
+            val snap = requireNotNull(store.snapshot)
+            assertTrue(snap.shuffleEnabled)
+            assertEquals(original,snap.originalItems)
+            assertEquals(live,snap.items)
+            assertEquals(0,snap.currentIndex)
+        }
+        val fresh = FakePlayerPort()
+        val restored = QueueStateController(store, fresh, scope, Dispatchers.Unconfined)
+        restored.onSessionsUpdated(bothA, true)
+        assertTrue(restored.isShuffleEnabled)
+        assertEquals(live, (fresh.content as QueueContent.Persistable).items)
+        assertEquals(listOf(b,c,a),restored.originalItemsForUnshuffle)
+        restored.beforeQueueReplacement()
+        restored.onTimelineChanged()
+        assertFalse(store.snapshot!!.shuffleEnabled)
+        assertTrue(store.snapshot!!.originalItems.isEmpty())
+        scope.cancel()
+    }
+
     @Test fun shuffleOfPartialQueuePreservesHiddenSlotsAndUnshuffleOrder() {
         val store = FakeQueueStore()
         val a = PersistedQueueItem("local/test-a", "A", "A", 60000)
