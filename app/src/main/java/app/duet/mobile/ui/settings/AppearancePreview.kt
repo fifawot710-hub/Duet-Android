@@ -30,7 +30,7 @@ import app.duet.mobile.settings.*
 import app.duet.mobile.ui.player.PlayerIcons
 import app.duet.mobile.ui.theme.*
 
-private val Look.titleId get() = when (this) {
+internal val Look.titleId get() = when (this) {
     Look.SYSTEM -> R.string.look_system
     Look.LIGHT -> R.string.look_light
     Look.DARK -> R.string.look_dark
@@ -42,6 +42,12 @@ private val Look.titleId get() = when (this) {
 internal fun AppearancePreview(settings: InterfaceSettings) {
     var edit by rememberSaveable { mutableStateOf<String?>(null) }
     val applied = settings.design
+    Text(stringResource(R.string.theme_mode), style = MaterialTheme.typography.titleMedium)
+    if (applied[Param.SCHEDULE] == 1) Text(stringResource(R.string.sc_schedule_hint), color = sub)
+    Options(Look.entries.filterNot { it == Look.CLASSIC }, applied.selectedBase.let { if (it == Look.CLASSIC) Look.DARK else it }, { stringResource(it.titleId) }, {
+        AppSettingsStore.quickPreset(it)
+    })
+    QuickAccents(settings)
     ScreenEditor(searchOnly = true)
     ScreenEditor()
     Button(onClick = { edit = applied.encode() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -49,11 +55,6 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
         Spacer(Modifier.width(10.dp))
         Text(stringResource(R.string.customize))
     }
-    Text(stringResource(R.string.preset_hint), style = MaterialTheme.typography.titleMedium)
-    if (applied[Param.SCHEDULE] == 1) Text(stringResource(R.string.sc_schedule_hint), color = sub)
-    Options(Look.entries, applied.selectedBase, { stringResource(it.titleId) }, {
-        AppSettingsStore.quickPreset(it)
-    })
     if (applied != ThemeDraft(applied.preset)) {
         val dark = applied.isNight()
         val mode = when {
@@ -70,6 +71,8 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
             Text(stringResource(R.string.revert_design))
         }
     }
+    ThemeGallery(settings)
+    DeviceStyle(settings)
     edit?.let { raw ->
         DesignEditor(raw, applied) { edit = null }
     }
@@ -86,12 +89,12 @@ internal fun AppearancePreview(settings: InterfaceSettings) {
 }
 
 @Composable
-private fun <T> Options(
+internal fun <T> Options(
     values: List<T>, chosen: T?, title: @Composable (T) -> String, onPick: (T) -> Unit
 ) {
     FlowRow(
         Modifier.fillMaxWidth().selectableGroup(),
-        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.25f) 1 else 3,
+        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.25f) 1 else if (values.size == 4) 2 else 3,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

@@ -520,6 +520,7 @@ fun Duet(
         if (!playerExpanded || !playerState.hasQueue || signing != null) SystemBarInk()
         Surface(Modifier.fillMaxSize(), color = paper, contentColor = ink) {
             Box(Modifier.fillMaxSize()) {
+                if (signing == null) app.duet.mobile.ui.settings.PrivateBackground()
                 val pending = signing
                 val activeDetail = detail
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -1013,5 +1014,5 @@ fun Duet(
 @Composable
 private fun DuetShell(cover: String?, content: @Composable () -> Unit) {
     val ui by AppSettingsStore.interfaceSettings.collectAsStateWithLifecycle()
-    DuetResources(ui.language) { LiveTheme(ui, cover, content) }
+    DuetResources(ui.language) { app.duet.mobile.ui.settings.PrivateStyle(ui) { LiveTheme(ui, cover, content) } }
 }

@@ -146,10 +146,11 @@ internal object ThemeHistory {
     fun read(p: Preferences) = ThemeDraft.decode(p[current]) ?:
         ThemeDraft(AppearancePrefs.preview(p) ?: AppearancePrefs.read(p).base)
     fun previous(p: Preferences) = ThemeDraft.decode(p[previous])
-    fun commit(p: MutablePreferences, expected: ThemeDraft, next: ThemeDraft) {
+    fun commit(p: MutablePreferences, expected: ThemeDraft, next: ThemeDraft, force: Boolean = false) {
         check(p[current] == null || p[current]?.startsWith("1:") == true)
         check(read(p) == expected)
-        if (expected == next) return
+        if (!force && expected == next) return
+        p.remove(ThemeShelf.previousColors)
         val raw = next.encode()
         require(ThemeDraft.decode(raw) == next)
         p[previous] = expected.encode()

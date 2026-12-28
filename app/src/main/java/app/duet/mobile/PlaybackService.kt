@@ -9,6 +9,9 @@ import android.util.Log
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
+import androidx.media3.session.CommandButton
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
@@ -76,6 +79,34 @@ import kotlinx.coroutines.launch
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
+    private val cycleRepeat = SessionCommand("app.duet.mobile.CYCLE_REPEAT", Bundle.EMPTY)
+
+    private fun updateMediaButtons() {
+        if (!::session.isInitialized) return
+        val ui = AppSettingsStore.interfaceSettings.value
+        val mask = ui.mediaExtras
+        val labels = createConfigurationContext(android.content.res.Configuration(resources.configuration).apply {
+            setLocale(ui.language.resolve(resources.configuration.locales[0]))
+        })
+        val buttons = buildList {
+            if (mask and 1 != 0) {
+                val shuffled = persistence.isShuffleEnabled
+                add(CommandButton.Builder(if (shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                    .setDisplayName(labels.getString(R.string.theme_shuffle))
+                    .setSessionCommand(PlaybackCommands.TOGGLE_SHUFFLE).build())
+            }
+            if (mask and 2 != 0) {
+                val icon = when (session.player.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+                    Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+                    else -> CommandButton.ICON_REPEAT_OFF
+                }
+                add(CommandButton.Builder(icon).setDisplayName(labels.getString(R.string.theme_repeat))
+                    .setSessionCommand(cycleRepeat).build())
+            }
+        }
+        session.setMediaButtonPreferences(buttons)
+    }
     private lateinit var recovery: PlaybackRecovery
     private lateinit var persistence: QueueStateController
     private lateinit var sleepTimer: SleepTimerController
@@ -210,7 +241,7 @@ class PlaybackService : MediaSessionService() {
             player = port,
             scope = serviceScope,
             onStorageFailure = { Log.w("DuetQueue", "Queue storage write failed") },
-            onShuffleChanged = { publishSessionExtras() },
+            onShuffleChanged = { publishSessionExtras(); updateMediaButtons() },
             isOfflineAvailable = DownloadManager::isMediaDownloaded
         )
 
@@ -275,6 +306,7 @@ class PlaybackService : MediaSessionService() {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 if (repeatMode != Player.REPEAT_MODE_OFF) cancelAutoplay()
                 persistence.onRepeatModeChanged(repeatMode)
+                updateMediaButtons()
                 schedulePrefetch(player)
             }
             override fun onPositionDiscontinuity(
@@ -317,6 +349,7 @@ class PlaybackService : MediaSessionService() {
             ): MediaSession.ConnectionResult {
                 val base = super.onConnect(session, controller)
                 val commands = base.availableSessionCommands.buildUpon()
+                    .add(cycleRepeat)
                     .add(PlaybackCommands.TOGGLE_SHUFFLE)
                     .add(PlaybackCommands.RESET_SHUFFLE)
                     .add(PlaybackCommands.SET_SLEEP_TIMER)
@@ -338,6 +371,11 @@ class PlaybackService : MediaSessionService() {
                 args: Bundle
             ): ListenableFuture<SessionResult> {
                 when (customCommand.customAction) {
+                    cycleRepeat.customAction -> player.repeatMode = when (player.repeatMode) {
+                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                        else -> Player.REPEAT_MODE_OFF
+                    }
                     PlaybackCommands.ACTION_TOGGLE_SHUFFLE -> toggleShuffle(player, port)
                     PlaybackCommands.ACTION_RESET_SHUFFLE -> persistence.beforeQueueReplacement()
                     PlaybackCommands.ACTION_SET_SLEEP_TIMER -> {
@@ -400,6 +438,11 @@ class PlaybackService : MediaSessionService() {
             .build()
         publishSessionExtras()
 
+        serviceScope.launch {
+            AppSettingsStore.interfaceSettings.map { it.mediaExtras to it.language }.distinctUntilChanged().collect {
+                updateMediaButtons()
+            }
+        }
         serviceScope.launch {
             var before = emptySet<Source>()
             combine(Sources.connections, Sources.initialized, DownloadManager.indexReady) { state, initialized, indexed ->

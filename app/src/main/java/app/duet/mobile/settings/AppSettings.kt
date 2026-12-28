@@ -357,6 +357,10 @@ internal object AppSettingsStore {
                     }
                     _interface.value = InterfaceSettings(
                         design = ThemeHistory.read(prefs),
+                        themes = ThemeShelf.read(prefs),
+                        mediaExtras = prefs[ThemeShelf.actions] ?: 0,
+                        localFont = prefs[ThemeShelf.font],
+                        localImage = prefs[ThemeShelf.image],
                         screens = ScreenPrefs.read(prefs),
                         previous = ThemeHistory.previous(prefs),
                         appearance = AppearancePrefs.read(prefs),
@@ -553,7 +557,32 @@ internal object AppSettingsStore {
     // Resolve the previous preset inside the serialized write, including rapid taps.
     fun quickPreset(look: Look) = update { val old = ThemeHistory.read(it); ThemeHistory.commit(it, old, old.quickBase(look)) }
     fun restoreDesign(expected: ThemeDraft, previous: ThemeDraft) = update {
-        ThemeHistory.commit(it, expected, previous)
+        val colors = it[ThemeShelf.previousColors]?.let(VisualTheme::parse)
+        if (colors == null) ThemeHistory.commit(it, expected, previous)
+        else {
+            check(ThemeHistory.read(it) == expected)
+            ThemeShelf.apply(it, VisualTheme.from(expected, ScreenPrefs.read(it)), colors)
+        }
+    }
+    fun chooseAccent(rgb: Int) = update {
+        val old = VisualTheme.from(ThemeHistory.read(it), ScreenPrefs.read(it))
+        ThemeShelf.apply(it, old, VisualTheme(old.draft.accent(rgb)))
+    }
+    suspend fun applyVisual(old: VisualTheme, next: VisualTheme) {
+        checkNotNull(dataStore).edit { ThemeShelf.apply(it, old, next) }
+    }
+    suspend fun changeShelf(original: Map<String,VisualTheme>, old: String?, name: String?, value: VisualTheme?) {
+        checkNotNull(dataStore).edit { ThemeShelf.change(it, original, old, name, value) }
+    }
+    fun toggleExtra(bit: Int) = update {
+        it[ThemeShelf.actions] = ((it[ThemeShelf.actions] ?: 0) xor bit) and 3
+    }
+    suspend fun privateStyle(font: Boolean, old: String?, next: String?) {
+        checkNotNull(dataStore).edit {
+            val key = if (font) ThemeShelf.font else ThemeShelf.image
+            check(it[key] == old)
+            if (next == null) it.remove(key) else it[key] = next
+        }
     }
     suspend fun applyDesign(expected: ThemeDraft, next: ThemeDraft) {
         checkNotNull(dataStore).edit { ThemeHistory.commit(it, expected, next) }
@@ -569,7 +598,10 @@ internal object AppSettingsStore {
         }
     }
 
-    fun screen(o: ScreenOpt, value: Int) = update { it[ScreenPrefs.key(o)] = value.coerceIn(o.min,o.max) }
+    fun screen(o: ScreenOpt, value: Int) = update {
+        if (o == ScreenOpt.DYNAMIC) it.remove(ThemeShelf.previousColors)
+        it[ScreenPrefs.key(o)] = value.coerceIn(o.min,o.max)
+    }
     fun controls(set: ControlSet, order: ControlOrder) = update {
         val safe = set.read(order.encode())
         it[set.key] = safe.encode()
@@ -577,6 +609,7 @@ internal object AppSettingsStore {
             it[KEY_START_TAB] = StartTab.entries.first { tab -> tab.index == safe.active.first() }.name
     }
     fun freeze(rgb: Int?) = update {
+        it.remove(ThemeShelf.previousColors)
         if (rgb == null) it.remove(ScreenPrefs.freeze) else it[ScreenPrefs.freeze] = rgb and 0xffffff
     }
     fun resetScreen(group: Int) = update { p ->
@@ -584,7 +617,7 @@ internal object AppSettingsStore {
         when (group) {
             1 -> { p.remove(ControlSet.TABS.key); p.remove(KEY_START_TAB) }
             2 -> p.remove(ControlSet.MINI.key)
-            3 -> p.remove(ScreenPrefs.freeze)
+            3 -> { p.remove(ScreenPrefs.freeze); p.remove(ThemeShelf.previousColors) }
             6 -> {
                 p.remove(ControlSet.TOOLS.key)
                 p.remove(ControlSet.TRANSPORT.key)

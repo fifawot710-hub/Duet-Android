@@ -58,7 +58,9 @@ internal fun ThemeDraft.sampleType(size: Int, font: Param = FONT, bold: Boolean 
     val index = get(font).takeIf { it >= 0 } ?: get(FONT)
     val weight = get(WEIGHT) + if (bold) 100 else 0
     val scaled = size * get(SIZE) / 100f
-    return TextStyle(fontFamily = variableFont(typefaces[index], weight, get(WIDTH).takeIf { index == 2 }),
+    val family = LocalFace.current?.takeIf { font == FONT || get(font) < 0 }
+        ?: variableFont(typefaces[index], weight, get(WIDTH).takeIf { index == 2 })
+    return TextStyle(fontFamily = family,
         fontWeight = FontWeight(weight), fontSize = scaled.sp, lineHeight = (scaled * get(LINE)/100f).sp)
 }
 

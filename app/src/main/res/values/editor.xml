@@ -12,7 +12,6 @@
     <string name="reset_one">Сбросить: %1$s</string>
     <string name="erase">Сбросить</string>
     <string name="editor_hint">После применения тема изменится во всём приложении. Образец не влияет на музыку.</string>
-    <string name="preset_hint">Быстрый выбор · ручные настройки сохраняются</string>
     <string name="pick_color">Выбрать</string>
     <string name="colors_group">Цвета и режим</string>
     <string name="fonts_group">Шрифты</string>

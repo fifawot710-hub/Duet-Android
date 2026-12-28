@@ -21,6 +21,10 @@ internal enum class Look { SYSTEM, LIGHT, DARK, MIDNIGHT, CLASSIC;
 }
 
 internal data class InterfaceSettings(
+    val themes: Map<String,VisualTheme> = emptyMap(),
+    val mediaExtras: Int = 0,
+    val localFont: String? = null,
+    val localImage: String? = null,
     val screens: ScreenPrefs = ScreenPrefs(),
     val design: ThemeDraft = ThemeDraft(),
     val previous: ThemeDraft? = null,

@@ -18,11 +18,30 @@
         android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        </activity>
+        <activity android:name=".IconEntry" android:exported="false" android:noHistory="true"
+            android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay"/>
+        <activity-alias android:name=".LaunchDefault" android:targetActivity=".IconEntry"
+            android:enabled="true" android:exported="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias android:name=".LaunchMint" android:targetActivity=".IconEntry"
+            android:enabled="false" android:exported="true" android:icon="@mipmap/ic_mint" android:roundIcon="@mipmap/ic_mint">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LaunchRose" android:targetActivity=".IconEntry"
+            android:enabled="false" android:exported="true" android:icon="@mipmap/ic_rose" android:roundIcon="@mipmap/ic_rose">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService"/>

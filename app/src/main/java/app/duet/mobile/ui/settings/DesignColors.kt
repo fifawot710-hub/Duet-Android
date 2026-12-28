@@ -43,8 +43,9 @@ else listOf(0x0752aa, 0x4337a1, 0x712c9d, 0x952558, 0xa32432,
     0x903c0b, 0x745100, 0x295c24, 0x005d53, 0x00546d)
 
 @Composable
-private fun SwatchGrid(colors: List<Int>, chosen: Int?, pick: (Int) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+internal fun SwatchGrid(colors: List<Int>, chosen: Int?, quick: Boolean = false, pick: (Int) -> Unit) {
+    FlowRow(horizontalArrangement = if (quick) Arrangement.SpaceEvenly else Arrangement.Center,
+        maxItemsInEachRow = if (quick) 5 else Int.MAX_VALUE, modifier = Modifier.fillMaxWidth()) {
         colors.forEachIndexed { index, rgb ->
             val desc = stringResource(R.string.palette_pos, index + 1)
             Box(Modifier.size(48.dp).clickable { pick(rgb) }.semantics {

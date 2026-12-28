@@ -12,7 +12,6 @@
     <string name="reset_one">Reset: %1$s</string>
     <string name="erase">Reset</string>
     <string name="editor_hint">Apply to change the app theme. The preview does not affect playback.</string>
-    <string name="preset_hint">Quick selection · keeps custom settings</string>
     <string name="pick_color">Choose</string>
     <string name="colors_group">Colors and mode</string>
     <string name="fonts_group">Fonts</string>
