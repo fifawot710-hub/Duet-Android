@@ -5,8 +5,24 @@ import app.duet.mobile.sources.yandex.UncensorFetchOutcome
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.*
 import org.junit.Test
+import androidx.datastore.preferences.core.*
 
-class AppSettingsTest {
+class AppSettingsTest : app.duet.mobile.LocalizedTest() {
+    @Test fun resetApplicationKeepsPersonalDataAndPrivacy() {
+        val retained = mutablePreferencesOf(
+            stringPreferencesKey("recent_searches") to "example",
+            booleanPreferencesKey("history_enabled") to false,
+            booleanPreferencesKey("auto_check_updates") to false,
+            stringPreferencesKey("dismissed_update_tag") to "sample",
+            booleanPreferencesKey("offline_mode") to true,
+            stringPreferencesKey("audio_quality") to "test"
+        )
+        val preferences = retained.toMutablePreferences()
+        preferences[stringPreferencesKey("start_tab")] = "test"
+        AppSettingsStore.resetAppPreferences(preferences)
+        assertEquals(retained.asMap(), preferences.asMap())
+    }
+
     @Test fun validateHttpsJsonUrlAcceptsStrictHttpsAndRejectsUnsafeInputs() {
         val valid = "https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json"
         assertEquals(valid, validateHttpsJsonUrl("  $valid  "))

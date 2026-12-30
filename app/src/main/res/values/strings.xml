@@ -28,7 +28,7 @@
     <string name="customize">Полная кастомизация</string>
     <string name="close">Закрыть</string>
     <string name="language">Язык приложения</string>
-    <string name="language_info">В этой альфе переведены навигация, меню настроек и образец оформления. Остальные экраны пока на русском.</string>
+    <string name="language_info">Язык интерфейса не меняет названия песен, тексты и страницы сервисов.</string>
     <string name="sample_a">После дождя</string>
     <string name="sample_b">Линия горизонта</string>
     <string name="sample_c">Полярная ночь</string>

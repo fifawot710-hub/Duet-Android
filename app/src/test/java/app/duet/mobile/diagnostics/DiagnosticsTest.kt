@@ -4,7 +4,7 @@ import app.duet.mobile.core.Source
 import org.junit.Assert.*
 import org.junit.Test
 
-class DiagnosticsTest {
+class DiagnosticsTest : app.duet.mobile.LocalizedTest() {
     @Test fun sanitizerStripsUrlsAuthSecretsAndLongTokens() {
         val raw = "Failed https://secret.cdn.example/track.mp3?token=abc123 access_token=y0_AgAAA1234567890123456789012345678901234 remixsid=deadbeef"
         val clean = sanitizeDiagnosticMessage(raw)

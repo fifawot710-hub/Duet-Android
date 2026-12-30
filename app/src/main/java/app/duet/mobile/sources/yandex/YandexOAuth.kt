@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.yandex
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -19,7 +22,7 @@ internal fun challenge(verifier: String): String =
 /** A fresh instance for each browser launch. Never saved to disk or placed into UI state. */
 internal class YandexOAuth(val withMajor: Boolean = false) {
     private val rights = if (withMajor) listOf(MUSIC, MAJOR) else listOf(MUSIC)
-    val mode = if (withMajor) "Музыка + Major" else "Музыка"
+    val mode = if (withMajor) appText(R.string.msg_music_major) else appText(R.string.msg_music)
     private val verifier = base64Url.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) })
     val url = "https://oauth.yandex.ru/authorize?" + form(
         "response_type" to "code", "client_id" to CLIENT_ID,
@@ -30,12 +33,12 @@ internal class YandexOAuth(val withMajor: Boolean = false) {
 
     fun scopeResult(scope: String?): String {
         // Yandex may omit scope when it granted all the requested rights.
-        if (scope == null) return "Запрос: $mode"
+        if (scope == null) return appText(R.string.msg_requested, mode)
         val issued = scope.trim().split(Regex("\\s+"))
         return when {
-            MUSIC !in issued -> "Запрос: $mode · нет базового права"
-            withMajor && MAJOR !in issued -> "Запрос: $mode · Major не выдан"
-            else -> "Права: $mode"
+            MUSIC !in issued -> appText(R.string.msg_requested_missing_basic_permission, mode)
+            withMajor && MAJOR !in issued -> appText(R.string.msg_requested_major_not_granted, mode)
+            else -> appText(R.string.msg_permissions, mode)
         }
     }
 

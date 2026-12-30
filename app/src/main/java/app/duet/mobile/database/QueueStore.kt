@@ -14,12 +14,14 @@ internal data class PersistedQueueItem(
     val title: String,
     val artist: String,
     val durationMs: Long,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val occurrence: Long? = null
 ) {
     init {
         require(itemService(key) != null) { "Unsupported queue item key: $key" }
     }
 
+    val identity get() = "$key:$occurrence"
     val service: Source get() = requireNotNull(itemService(key))
 
     fun toQueueSource(): QueueSource = QueueSource(
@@ -28,7 +30,8 @@ internal data class PersistedQueueItem(
         artist = artist,
         format = if (service == Source.YANDEX) AudioFormat.MP3 else AudioFormat.AUTO,
         durationMs = durationMs.coerceAtLeast(0L),
-        coverUrl = coverUrl
+        coverUrl = coverUrl,
+        occurrence = occurrence
     )
 }
 

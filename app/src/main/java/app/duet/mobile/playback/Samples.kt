@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MediaItem
@@ -11,7 +14,7 @@ import kotlin.math.*
 
 // Four short original arpeggios. No network, permissions or copied music.
 object Samples {
-    val names = listOf("Рассвет", "По течению", "Отражение", "Вечер")
+    val names get() = listOf(appText(R.string.msg_sunrise), appText(R.string.msg_drifting), appText(R.string.msg_reflection), appText(R.string.msg_evening))
     const val seconds = 12
     fun item(uri: Uri, index: Int, title: String, artist: String) = MediaItem.Builder()
         .setUri(uri).setMediaId(index.toString())
@@ -25,7 +28,7 @@ object Samples {
                 temp.writeBytes(synth(i))
                 check(temp.renameTo(file))
             }
-            item(Uri.fromFile(file), i, name, "Дуэт · проба " + if (i%2 == 0) "А" else "Б")
+            item(Uri.fromFile(file), i, name, appText(R.string.msg_duet_test) + if (i%2 == 0) appText(R.string.msg_sample_a) else appText(R.string.msg_sample_b))
         }
 
     private const val RATE = 22050

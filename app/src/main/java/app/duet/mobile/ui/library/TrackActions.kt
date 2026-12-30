@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.library
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -30,14 +33,14 @@ internal fun Context.openTrack(track: Track) {
             continue
         }
     }
-    Toast.makeText(this, "Нет приложения для этой ссылки", Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, appText(R.string.msg_no_app_can_open_this_link), Toast.LENGTH_SHORT).show()
 }
 
 internal fun Context.shareTrack(track: Track) {
     val label = listOfNotNull(
         track.artist.trim().ifEmpty { null },
         track.title.trim().ifEmpty { null }
-    ).joinToString(" — ").ifEmpty { "Трек из Дуэта" }
+    ).joinToString(" — ").ifEmpty { appText(R.string.msg_track_from_duet) }
 
     val sendIntent = if (track.source == Source.LOCAL && !track.localUri.isNullOrBlank()) {
         Intent(Intent.ACTION_SEND).apply {
@@ -55,8 +58,8 @@ internal fun Context.shareTrack(track: Track) {
         }
     }
     runCatching {
-        startActivity(Intent.createChooser(sendIntent, "Поделиться треком"))
+        startActivity(Intent.createChooser(sendIntent, appText(R.string.msg_share_track)))
     }.onFailure {
-        Toast.makeText(this, "Не удалось открыть меню отправки", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, appText(R.string.msg_couldn_t_open_the_share_menu), Toast.LENGTH_SHORT).show()
     }
 }

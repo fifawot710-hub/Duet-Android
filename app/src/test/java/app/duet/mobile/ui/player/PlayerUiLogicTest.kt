@@ -11,7 +11,7 @@ import app.duet.mobile.ui.settings.playlistCountLabel
 import org.junit.Assert.*
 import org.junit.Test
 
-class PlayerUiLogicTest {
+class PlayerUiLogicTest : app.duet.mobile.LocalizedTest() {
     @Test fun coverLookupMapsYandexPreviewAndVkAndIgnoresInsecureUrls() {
         val tracks = listOf(
             Track(Source.YANDEX, "101", "Песня 1", "Автор 1", 180_000L, coverUrl = "https://img.example.invalid/y1.jpg"),

@@ -1,5 +1,8 @@
 package app.duet.mobile.downloads
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
@@ -104,7 +107,7 @@ internal object DuetStorage {
         tempFile: File
     ): PublishedAudioFile {
         val size = tempFile.length()
-        if (size <= 0L) throw IOException("Скачанный файл пустой")
+        if (size <= 0L) throw IOException(appText(R.string.msg_downloaded_file_is_empty))
         val sub = serviceSubfolder(service)
         val relDir = "${Environment.DIRECTORY_MUSIC}/Duet/$sub"
         val relPath = "$relDir/$fileName"
@@ -122,15 +125,15 @@ internal object DuetStorage {
                 if (durationMs > 0L) put(MediaStore.Audio.Media.DURATION, durationMs)
             }
             val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("Не удалось создать файл в Music/Duet")
+                ?: throw IOException(appText(R.string.msg_couldn_t_create_a_file_in))
             try {
                 resolver.openOutputStream(uri)?.use { out ->
                     FileInputStream(tempFile).use { input ->
                         input.copyTo(out, bufferSize = 32_768)
                     }
-                } ?: throw IOException("Не удалось открыть поток записи в Music/Duet")
+                } ?: throw IOException(appText(R.string.msg_couldn_t_write_to_music_duet))
                 val publish = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-                check(resolver.update(uri, publish, null, null) == 1) { "Не удалось опубликовать файл" }
+                check(resolver.update(uri, publish, null, null) == 1) { appText(R.string.msg_couldn_t_publish_file) }
                 return PublishedAudioFile(uri.toString(), relPath, size)
             } catch (e: Exception) {
                 runCatching { resolver.delete(uri, null, null) }
@@ -154,7 +157,7 @@ internal object DuetStorage {
         var target = File(rootDir, fileName)
         if (!target.createNewFile()) {
             target = File(rootDir, "${fileName.substringBeforeLast('.')} - ${System.nanoTime()}.$extension")
-            check(target.createNewFile()) { "Имя файла уже занято" }
+            check(target.createNewFile()) { appText(R.string.msg_file_name_already_in_use) }
         }
         try {
             FileInputStream(tempFile).use { input ->

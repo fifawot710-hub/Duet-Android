@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 private val BRACKETS_REGEX = Regex("\\(.*?\\)|\\[.*?]")
 private val FEAT_REGEX = Regex("\\b(?:feat\\.?|ft\\.?|prod\\.?)\\b", RegexOption.IGNORE_CASE)
-private val NON_ALNUM_REGEX = Regex("[^a-zа-яё0-9]+", RegexOption.IGNORE_CASE)
+private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{M}\\p{N}]+")
 
 /** Max duration difference (5 s) between two services' masters for the same track. */
 internal const val TWIN_DURATION_TOLERANCE_MS = 5_000L
@@ -19,13 +19,20 @@ internal const val TWIN_DURATION_TOLERANCE_MS = 5_000L
  * Coarse normalized key for identifying the same song across Yandex and VK,
  * ignoring "(remastered)", "[live]", "feat."/"ft." and punctuation differences.
  */
-internal fun trackMatchKey(artist: String, title: String): String =
-    "$artist $title"
+private fun matchPart(value: String): String =
+    java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
         .lowercase()
         .replace('ё', 'е')
         .replace(BRACKETS_REGEX, " ")
         .replace(FEAT_REGEX, " ")
         .replace(NON_ALNUM_REGEX, "")
+
+internal fun trackMatchKey(artist: String, title: String): String {
+    val name = matchPart(title)
+    val performer = matchPart(artist)
+    if (name.isEmpty() || performer.isEmpty()) return ""
+    return "$performer:$name"
+}
 
 /**
  * Pick the exact twin of a track among search candidates from the other service.

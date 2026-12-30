@@ -10,7 +10,6 @@ internal const val START_SHUFFLED = "app.duet.mobile.START_SHUFFLED"
 // replacement, never to the previous contents or to a later toggle.
 internal fun MediaController.launchQueue(items: List<MediaItem>, start: Int, shuffled: Boolean) {
     if (!isConnected || items.isEmpty()) return
-    sendCustomCommand(PlaybackCommands.STOP_WAVE, Bundle.EMPTY)
     val first = items.first()
     val request = first.requestMetadata
     val extras = Bundle(request.extras ?: Bundle.EMPTY).apply {

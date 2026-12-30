@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.vk
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.AlbumItem
 import app.duet.mobile.core.ArtistItem
 import app.duet.mobile.core.GlobalSearchResult
@@ -67,8 +70,9 @@ internal class VkSource(
     override fun isConnected() = client != null
 
     override suspend fun restore(): Account? {
-        val saved = withContext(Dispatchers.IO) { secrets.read() } ?: return null
-        val hint = withContext(Dispatchers.IO) { hints.read() }
+        val session = withContext(Dispatchers.IO) { secrets.readSession() } ?: return null
+        val hint = session.owner
+        val saved = session.values
         if (hint != null) {
             client = VkClient(saved[0], saved[1])
             accountId = hint.accountId
@@ -76,12 +80,17 @@ internal class VkSource(
             account = restored
             return restored
         }
+        if (app.duet.mobile.settings.AppSettingsStore.state.value.offlineMode) throw app.duet.mobile.sources.PendingIdentity()
         return try {
             adopt(VkCookies(saved[0], saved[1]))
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SessionExpiredError) {
+            throw e
+        } catch (e: app.duet.mobile.security.StorageFailure) {
+            throw e
         } catch (_: Exception) {
-            null
+            throw app.duet.mobile.sources.PendingIdentity()
         }
     }
 
@@ -92,8 +101,8 @@ internal class VkSource(
         }.optJSONArray("response").orEmpty().optJSONObject(0)
         if (client !== currentClient) return false
         val verifiedId = user?.text("id")?.ifEmpty { null } ?: return false
-        val name = user.let { "${it.text("first_name")} ${it.text("last_name")}".trim() }.ifEmpty { "Пользователь VK" }
-        withContext(Dispatchers.IO) { hints.write(AccountHint(verifiedId, name)) }
+        val name = user.let { "${it.text("first_name")} ${it.text("last_name")}".trim() }.ifEmpty { appText(R.string.msg_vk_user) }
+        if (verifiedId != accountId) throw SessionExpiredError(Source.VK)
         val updated = Account(name, user.text("photo_100").ifEmpty { null }, LibraryOwner.from(id, verifiedId))
         val changed = accountId != verifiedId || account != updated
         if (client !== currentClient) return false
@@ -116,8 +125,8 @@ internal class VkSource(
     }
 
     override suspend fun connect(): Account {
-        val result = Sources.signIn(Source.VK) as? SignedIn.Cookies ?: throw IOException("Вход отменён")
-        return adopt(result.value, persist = true)
+        val result = Sources.signIn(Source.VK) as? SignedIn.Cookies ?: throw IOException(appText(R.string.msg_sign_in_canceled))
+        return adopt(result.value)
     }
 
     override suspend fun disconnect() {
@@ -217,7 +226,7 @@ internal class VkSource(
         }
 
         if (combined.isEmpty() && fromMethod.isFailure && fromCatalog.isFailure) {
-            throw (fromMethod.exceptionOrNull() ?: IOException("VK: не удалось загрузить плейлисты"))
+            throw (fromMethod.exceptionOrNull() ?: IOException(appText(R.string.msg_vk_couldn_t_load_playlists)))
         }
 
         val list = combined.values.toList()
@@ -304,9 +313,9 @@ internal class VkSource(
             }
             checkSession()
             val newId = parseVkAddResult(resp.opt("response"), owner)
-                ?: throw IOException("VK не подтвердил добавление трека")
+                ?: throw IOException(appText(R.string.msg_vk_didn_t_confirm_adding_the))
             if (newId.substringBefore('_') != owner || newId.substringAfter('_').toLongOrNull()?.let { it > 0 } != true)
-                throw IOException("VK не подтвердил номер добавленного трека")
+                throw IOException(appText(R.string.msg_vk_didn_t_confirm_the_added))
             val addedTrack = if (newId != track.id && VK_OWNER_ID.matches(newId.substringBefore('_')) && VK_AUDIO_ID.matches(newId.substringAfter('_'))) {
                 streamHints[track.id]?.let { streamHints[newId] = it }
                 track.copy(id = newId)
@@ -322,7 +331,7 @@ internal class VkSource(
                 current.request("audio.delete", encodeForm("owner_id" to ownerId, "audio_id" to audioId))
             }
             checkSession()
-            if (!vkDeleteConfirmed(deleted.opt("response"))) throw IOException("VK не подтвердил снятие лайка")
+            if (!vkDeleteConfirmed(deleted.opt("response"))) throw IOException(appText(R.string.msg_vk_didn_t_confirm_removing_the))
             patchLikedCache(target, isLiked = false, dropId = track.id)
             return target
         }
@@ -349,7 +358,7 @@ internal class VkSource(
             }
             val resp = current.request("catalog.getAudio", encodeForm(params)).optJSONObject("response")
             extractWaveMixId(resp)
-        }?.also { waveMixId = it } ?: throw IOException("VK: «Моя волна» недоступна для этого аккаунта")
+        }?.also { waveMixId = it } ?: throw IOException(appText(R.string.msg_vk_radio_unavailable_for_this_account))
 
         val rawResponse = withContext(Dispatchers.IO) {
             current.request("audio.getStreamMixAudios", encodeForm("mix_id" to mixId, "count" to "30"))
@@ -358,7 +367,7 @@ internal class VkSource(
         val array = when (rawResponse) {
             is JSONArray -> rawResponse
             is JSONObject -> rawResponse.optJSONArray("items") ?: JSONArray()
-            else -> throw IOException("VK не отдал треки волны")
+            else -> throw IOException(appText(R.string.msg_vk_returned_no_radio_tracks))
         }
         val rejected = disliked.snapshot()
         return array.objects()
@@ -429,7 +438,7 @@ internal class VkSource(
         val url = current.request("audio.getById", encodeForm(mapOf("audios" to fullId)))
             .optJSONArray("response").orEmpty().optJSONObject(0)?.text("url")
         if (url.isNullOrEmpty() || url.contains("audio_api_unavailable")) {
-            throw IOException("VK: не удалось получить ссылку на трек")
+            throw IOException(appText(R.string.msg_vk_couldn_t_get_track_url))
         }
         return url
     }
@@ -470,24 +479,26 @@ internal class VkSource(
                 if (attempt < 3) delay(350L * attempt)
             }
         }
-        throw last ?: IOException("VK не отдал треки")
+        throw last ?: IOException(appText(R.string.msg_vk_returned_no_tracks))
     }
 
     /** Adopt the web session: a client on its cookies, and who it belongs to. */
-    private suspend fun adopt(cookies: VkCookies, persist: Boolean = false): Account {
+    private suspend fun adopt(cookies: VkCookies): Account {
         val created = VkClient(cookies.p, cookies.remixsid)
 
         val user = withContext(Dispatchers.IO) {
             created.request("users.get", encodeForm(mapOf("fields" to "photo_100")))
         }.optJSONArray("response").orEmpty().optJSONObject(0)
 
-        if (persist) withContext(Dispatchers.IO) { secrets.write(listOf(cookies.p, cookies.remixsid)) }
+        val idValue = user?.text("id")?.takeIf { it.isNotBlank() } ?: throw SessionExpiredError(Source.VK)
+        val name = user.let { "${it.text("first_name")} ${it.text("last_name")}".trim() }.ifEmpty { appText(R.string.msg_vk_user) }
+        withContext(Dispatchers.IO) {
+            secrets.write(listOf(cookies.p, cookies.remixsid), AccountHint(idValue, name))
+            hints.clear()
+        }
         client = created
-        val idValue = user?.text("id")?.ifEmpty { null }
         accountId = idValue
-        val name = user?.let { "${it.text("first_name")} ${it.text("last_name")}".trim() }?.ifEmpty { null } ?: "Пользователь VK"
-        if (idValue != null) withContext(Dispatchers.IO) { hints.write(AccountHint(idValue, name)) }
-        val adopted = Account(name, user?.text("photo_100")?.ifEmpty { null },
+        val adopted = Account(name, user.text("photo_100").ifEmpty { null },
             LibraryOwner.from(id, idValue))
         account = adopted
         return adopted
@@ -533,7 +544,7 @@ internal class VkSource(
         return Track(
             source = Source.VK,
             id = nativeId,
-            title = a.text("title").ifEmpty { "Без названия" },
+            title = a.text("title").ifEmpty { appText(R.string.msg_untitled) },
             artist = artists.joinToString(", "),
             duration = a.optLong("duration") * 1000L,
             albumId = null,
@@ -553,7 +564,7 @@ internal class VkSource(
         return PlaylistItem(
             source = Source.VK,
             id = nativeId,
-            title = raw.text("title").ifEmpty { "Плейлист" },
+            title = raw.text("title").ifEmpty { appText(R.string.msg_playlist) },
             subtitle = subtitle,
             trackCount = raw.optInt("count", 0),
             coverUrl = cover
@@ -573,7 +584,7 @@ internal class VkSource(
         return AlbumItem(
             source = Source.VK,
             id = nativeId,
-            title = raw.text("title").ifEmpty { "Альбом" },
+            title = raw.text("title").ifEmpty { appText(R.string.msg_album) },
             artist = artists.joinToString(", "),
             year = year,
             coverUrl = cover

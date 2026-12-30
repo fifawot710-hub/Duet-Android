@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import kotlin.math.pow
 
@@ -12,7 +15,7 @@ internal const val DEFAULT_ASSUMED_LUFS = -9.0f
 internal const val MAX_NORM_BOOST_DB = 6.0f
 internal const val MAX_NORM_CUT_DB = -18.0f
 
-internal val EQ_BAND_LABELS = listOf("60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц")
+internal val EQ_BAND_LABELS get() = listOf(appText(R.string.msg_60_hz), appText(R.string.msg_230_hz), appText(R.string.msg_910_hz), appText(R.string.msg_3_6_khz), appText(R.string.msg_14_khz))
 internal val EQ_BAND_CUTOFFS_HZ = listOf(120f, 460f, 1800f, 7000f, 20_000f)
 internal val EQ_BAND_CENTERS_HZ = listOf(60f, 230f, 910f, 3600f, 14_000f)
 

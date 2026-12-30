@@ -1,5 +1,8 @@
 package app.duet.mobile.updates
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -167,7 +170,7 @@ internal fun evaluateRelease(
     val version = tag.removePrefix("v").removePrefix("V").trim()
     if (compareVersions(version, currentVersion) <= 0) return null
 
-    val safeTitle = title.trim().ifEmpty { "Дуэт $version" }
+    val safeTitle = title.trim().ifEmpty { appText(R.string.msg_duet, version) }
     val safeNotes = notes.trim()
     val safeHtmlUrl = htmlUrl.takeIf { it.startsWith("https://github.com/") }
         ?: UpdateManager.RELEASES_WEB_URL
@@ -226,13 +229,13 @@ private fun PackageInfo.identity(): ApkIdentity {
 
 @Suppress("DEPRECATION")
 private fun verifyUpdate(context: Context, file: File, release: ReleaseInfo) {
-    if (!matchesAsset(file, release.apkSizeBytes, release.digest)) throw IOException("Размер или SHA-256 обновления не совпадает")
+    if (!matchesAsset(file, release.apkSizeBytes, release.digest)) throw IOException(appText(R.string.msg_update_size_or_sha_256_mismatch))
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     val installed = pm.getPackageInfo(context.packageName, flags).identity()
     val candidate = pm.getPackageArchiveInfo(file.absolutePath, flags)?.identity()
     if (candidate == null || !acceptableUpdate(installed, candidate, release.versionName)) {
-        throw IOException("Не совпадает приложение, версия или подпись обновления")
+        throw IOException(appText(R.string.msg_update_app_id_version_or_signature))
     }
 }
 
@@ -289,7 +292,7 @@ internal object UpdateManager {
                     status == 404 -> {
                         if (manual) {
                             _state.value = UpdateUiState.Error(
-                                message = "Релизы пока недоступны (если репозиторий приватный — станет доступно после открытия).",
+                                message = appText(R.string.msg_releases_are_unavailable_a_private_repository),
                                 notFound = true
                             )
                         } else {
@@ -298,12 +301,12 @@ internal object UpdateManager {
                     }
                     status == 403 || status == 429 -> {
                         if (manual) {
-                            _state.value = UpdateUiState.Error("GitHub временно ограничил запросы. Попробуйте позже.")
+                            _state.value = UpdateUiState.Error(appText(R.string.msg_github_temporarily_limited_requests_try_again))
                         }
                     }
                     else -> {
                         if (manual) {
-                            _state.value = UpdateUiState.Error("GitHub ответил кодом $status.")
+                            _state.value = UpdateUiState.Error(appText(R.string.msg_github_returned_code, status))
                         }
                     }
                 }
@@ -311,7 +314,7 @@ internal object UpdateManager {
                 throw e
             } catch (_: Exception) {
                 if (manual) {
-                    _state.value = UpdateUiState.Error("Не удалось проверить обновления. Проверьте интернет.")
+                    _state.value = UpdateUiState.Error(appText(R.string.msg_couldn_t_check_for_updates_check))
                 }
             }
         }
@@ -325,7 +328,7 @@ internal object UpdateManager {
         }
         if (downloadJob?.isCompleted == false) return
         if (release.digest.isNullOrBlank() || release.apkSizeBytes !in 100_000L..MAX_APK_BYTES) {
-            _state.value = UpdateUiState.Error("Нет данных для проверки файла обновления")
+            _state.value = UpdateUiState.Error(appText(R.string.msg_missing_update_verification_data))
             return
         }
         val appContext = context.applicationContext
@@ -343,7 +346,7 @@ internal object UpdateManager {
                 _state.value = UpdateUiState.Available(release)
                 throw e
             } catch (e: Exception) {
-                _state.value = if (isActive) UpdateUiState.Error("Не удалось скачать или проверить обновление")
+                _state.value = if (isActive) UpdateUiState.Error(appText(R.string.msg_couldn_t_download_or_verify_update))
                     else UpdateUiState.Available(release)
             }
         }
@@ -365,19 +368,19 @@ internal object UpdateManager {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (_state.value === ready) _state.value = UpdateUiState.Error("Не удалось проверить обновление")
+                if (_state.value === ready) _state.value = UpdateUiState.Error(appText(R.string.msg_couldn_t_verify_update))
             }
         }
     }
 
     private fun openVerifiedInstaller(context: Context, apkFile: File, onMessage: (String) -> Unit) {
         if (!apkFile.isFile) {
-            onMessage("Файл обновления не найден — скачайте снова")
+            onMessage(appText(R.string.msg_update_file_not_found_download_again))
             _state.value = UpdateUiState.Idle
             return
         }
         if (!context.packageManager.canRequestPackageInstalls()) {
-            onMessage("Разрешите установку приложений для Дуэта и нажмите «Установить» ещё раз")
+            onMessage(appText(R.string.msg_allow_duet_to_install_apps_then))
             runCatching {
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -396,7 +399,7 @@ internal object UpdateManager {
             }
             context.startActivity(intent)
         }.onFailure {
-            onMessage("Не удалось открыть установщик Android")
+            onMessage(appText(R.string.msg_couldn_t_open_android_installer))
         }
     }
 
@@ -407,7 +410,7 @@ internal object UpdateManager {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }.onFailure {
-            onMessage("Не удалось открыть страницу релиза")
+            onMessage(appText(R.string.msg_couldn_t_open_release_page))
         }
     }
 
@@ -434,7 +437,7 @@ internal object UpdateManager {
             while (true) {
                 worker.ensureActive()
                 if (!isTrustedGitHubApkUrl(currentUrl)) {
-                    throw IOException("Недоверенный адрес загрузки обновления")
+                    throw IOException(appText(R.string.msg_untrusted_update_url))
                 }
                 val conn = URI(currentUrl).toURL().openConnection() as HttpURLConnection
                 activeConnection = conn
@@ -449,14 +452,14 @@ internal object UpdateManager {
                     val loc = conn.getHeaderField("Location")
                     conn.disconnect()
                     if (loc.isNullOrBlank() || ++redirects > MAX_REDIRECTS) {
-                        throw IOException("Слишком много перенаправлений при загрузке")
+                        throw IOException(appText(R.string.msg_too_many_download_redirects))
                     }
                     currentUrl = URI(currentUrl).resolve(loc).toString()
                     continue
                 }
                 if (code != 200) {
                     conn.disconnect()
-                    throw IOException("Ошибка загрузки обновления (HTTP $code)")
+                    throw IOException(appText(R.string.msg_update_download_failed_http, code))
                 }
                 break
             }
@@ -464,7 +467,7 @@ internal object UpdateManager {
             val conn = requireNotNull(connection)
             val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
             if (contentLength != release.apkSizeBytes || contentLength > MAX_APK_BYTES) {
-                throw IOException("Размер обновления не совпадает")
+                throw IOException(appText(R.string.msg_update_size_mismatch))
             }
 
             var bytesRead = 0L
@@ -478,7 +481,7 @@ internal object UpdateManager {
                         if (n < 0) break
                         bytesRead += n
                         if (bytesRead > contentLength) {
-                            throw IOException("Файл обновления превышает допустимый размер")
+                            throw IOException(appText(R.string.msg_update_exceeds_size_limit))
                         }
                         output.write(buffer, 0, n)
                         val now = System.currentTimeMillis()
@@ -491,7 +494,7 @@ internal object UpdateManager {
             }
             worker.ensureActive()
             if (bytesRead != contentLength || !partFile.renameTo(finalFile)) {
-                throw IOException("Файл обновления не сохранён полностью")
+                throw IOException(appText(R.string.msg_update_file_incomplete))
             }
             try {
                 verifyUpdate(context, finalFile, release)

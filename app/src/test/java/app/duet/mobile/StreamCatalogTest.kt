@@ -12,7 +12,7 @@ import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
 
-class StreamCatalogTest {
+class StreamCatalogTest : app.duet.mobile.LocalizedTest() {
     @Test fun previewUsesTrackNotAlbumAndNeverReplacesFullPlayback() {
         val track = Track(Source.YANDEX,"75049876","Капли","Дора",198680,"13158280")
         val item = track.previewSource()

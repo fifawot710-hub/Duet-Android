@@ -1,6 +1,7 @@
 package app.duet.mobile
 
 import app.duet.mobile.core.Source
+import app.duet.mobile.security.AccountHint
 import app.duet.mobile.security.Secrets
 import app.duet.mobile.security.SessionKey
 import app.duet.mobile.security.SessionUpgrade
@@ -13,7 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class SecretsTest {
+class SecretsTest : app.duet.mobile.LocalizedTest() {
     @get:Rule val folder = TemporaryFolder()
     private val dir get() = folder.root
     private val old get() = File(dir, "legacy-test")
@@ -39,6 +40,61 @@ class SecretsTest {
             if (failDelete) error("key service unavailable")
             current = null
         }
+    }
+
+    private fun legacyHint(source: Source, owner: AccountHint) {
+        File(dir, "account-${source.name}.bin").outputStream().use { out ->
+            java.io.DataOutputStream(out).use {
+                it.writeByte(1)
+                it.writeUTF(owner.accountId)
+                it.writeUTF(owner.displayName)
+            }
+        }
+    }
+
+    @Test fun failedReplacementNeverPairsAnotherOwnerWithSession() {
+        for ((source, original, key) in listOf(Triple(Source.YANDEX, one, yaKey), Triple(Source.VK, two, vkKey))) {
+            val a = AccountHint("111", "First test user")
+            val b = AccountHint("222", "Second test user")
+            val replacement = original.map { it + "-other" }
+            val store = Secrets(dir, source, key)
+            legacyHint(source, b)
+            store.write(original)
+            assertNull(store.readSession()!!.owner)
+            store.write(original, a)
+            key.failRead = true // validation of the pending replacement fails before the atomic move
+            assertThrows(StorageFailure::class.java) { store.write(replacement, b) }
+            key.failRead = false
+            val reloaded = Secrets(dir, source, key).readSession()!!
+            assertEquals(original, reloaded.values)
+            assertEquals(a, reloaded.owner)
+            store.write(replacement, b)
+            legacyHint(source, a)
+            val changed = Secrets(dir, source, key).readSession()!!
+            assertEquals(b, changed.owner)
+            assertEquals(replacement, changed.values)
+            assertFalse(File(dir, "session-${source.name}.bin").readText().contains(b.displayName))
+        }
+    }
+
+    @Test fun failureToClearHiddenListPreservesMemoryAndDisk() {
+        val store = app.duet.mobile.security.VkDislikedStore(dir)
+        store.add("123")
+        val blocker = folder.newFolder("vk-disliked.bin.tmp")
+        File(blocker, "keep").writeText("test")
+        assertFalse(store.clear())
+        assertTrue(store.contains("123"))
+        assertTrue(app.duet.mobile.security.VkDislikedStore(dir).contains("123"))
+    }
+
+    @Test fun cancellationCannotDeleteACompletedOrReplacedFile() {
+        fun allowed(status: String, uri: String, confirmed: String?) =
+            app.duet.mobile.downloads.allowsRemoval(status, uri, confirmed)
+        assertTrue(allowed("QUEUED", "", null))
+        assertFalse(allowed("DONE", "fileA", null))
+        assertFalse(allowed("FAILED", "fileA", null))
+        assertFalse(allowed("DONE", "fileB", "fileA"))
+        assertTrue(allowed("DONE", "fileA", "fileA"))
     }
 
     @Test fun reloadIndependentSessionsAndSignOut() {

@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.collection
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -41,7 +44,7 @@ internal fun PlaylistPickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Добавить в плейлист")
+                Text(appText(R.string.msg_add_to_playlist_223))
                 Text(
                     text = listOfNotNull(track.artist.ifBlank { null }, track.title).joinToString(" — "),
                     color = sub,
@@ -64,13 +67,13 @@ internal fun PlaylistPickerDialog(
                         value = draftName,
                         onValueChange = { draftName = it },
                         singleLine = true,
-                        label = { Text("Название нового плейлиста") },
-                        placeholder = { Text("Например: В самолёт") },
+                        label = { Text(appText(R.string.msg_new_playlist_name)) },
+                        placeholder = { Text(appText(R.string.msg_for_example_flight)) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (duetPlaylists.isNotEmpty()) {
                         TextButton(onClick = { creating = false }) {
-                            Text("Выбрать из существующих", color = sky)
+                            Text(appText(R.string.msg_choose_an_existing_playlist), color = sky)
                         }
                     }
                 } else {
@@ -78,7 +81,7 @@ internal fun PlaylistPickerDialog(
                         onClick = { creating = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("+ Создать новый плейлист", color = mint, fontWeight = FontWeight.SemiBold)
+                        Text(appText(R.string.msg_create_a_new_playlist), color = mint, fontWeight = FontWeight.SemiBold)
                     }
                     HorizontalDivider(color = ink.copy(alpha = 0.08f))
                     duetPlaylists.forEach { pl ->
@@ -114,16 +117,16 @@ internal fun PlaylistPickerDialog(
             if (creating) {
                 TextButton(
                     onClick = {
-                        val name = draftName.trim().ifEmpty { "Новый плейлист" }
+                        val name = draftName.trim().ifEmpty { appText(R.string.msg_new_playlist) }
                         onCreateAndAdd(name)
                     }
                 ) {
-                    Text("Создать и добавить", color = sky)
+                    Text(appText(R.string.msg_create_and_add), color = sky)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text(appText(R.string.msg_cancel)) }
         }
     )
 }
@@ -145,8 +148,8 @@ internal fun PlaylistNameDialog(
                 value = draft,
                 onValueChange = { draft = it },
                 singleLine = true,
-                label = { Text("Название плейлиста") },
-                placeholder = { Text("Например: Дорога или Редкое") },
+                label = { Text(appText(R.string.msg_playlist_name)) },
+                placeholder = { Text(appText(R.string.msg_for_example_road_trip_or_rarities)) },
                 modifier = Modifier.fillMaxWidth()
             )
         },
@@ -162,7 +165,7 @@ internal fun PlaylistNameDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) { Text(appText(R.string.msg_cancel)) }
         }
     )
 }

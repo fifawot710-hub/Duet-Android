@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.yandex
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.AlbumItem
 import app.duet.mobile.core.ArtistItem
 import app.duet.mobile.core.PlaylistItem
@@ -107,7 +110,7 @@ internal class YandexApi(@Volatile private var token: String) {
         val hasPlus = if (plus != null && plus.has("hasPlus")) plus.optBoolean("hasPlus", false) else null
         return Status(
             uid = uid,
-            displayName = account.text("displayName").ifEmpty { account.text("login") }.ifEmpty { "Яндекс" },
+            displayName = account.text("displayName").ifEmpty { account.text("login") }.ifEmpty { appText(R.string.msg_yandex) },
             avatarUrl = account.text("avatarUrl").ifEmpty { null }?.let { "https://avatars.yandex.net/get-yapic/$it/islands-200" },
             hasPlus = hasPlus
         )
@@ -164,7 +167,7 @@ internal class YandexApi(@Volatile private var token: String) {
             PlaylistItem(
                 source = Source.YANDEX,
                 id = "$ownerUid:$kind",
-                title = raw.text("title").ifEmpty { "Плейлист" },
+                title = raw.text("title").ifEmpty { appText(R.string.msg_playlist) },
                 subtitle = raw.text("description").ifEmpty { null },
                 trackCount = raw.optInt("trackCount", 0),
                 coverUrl = yandexCoverFrom(raw.opt("cover")) ?: yandexCoverUrl(raw.text("ogImage"))
@@ -210,7 +213,7 @@ internal class YandexApi(@Volatile private var token: String) {
                 PlaylistItem(
                     source = Source.YANDEX,
                     id = "$ownerUid:$kind",
-                    title = raw.text("title").ifEmpty { "Плейлист" },
+                    title = raw.text("title").ifEmpty { appText(R.string.msg_playlist) },
                     subtitle = ownerName,
                     trackCount = raw.optInt("trackCount", 0),
                     coverUrl = yandexCoverFrom(raw.opt("cover")) ?: yandexCoverUrl(raw.text("ogImage"))
@@ -227,7 +230,7 @@ internal class YandexApi(@Volatile private var token: String) {
                 AlbumItem(
                     source = Source.YANDEX,
                     id = id,
-                    title = raw.text("title").ifEmpty { "Альбом" },
+                    title = raw.text("title").ifEmpty { appText(R.string.msg_album) },
                     artist = artists,
                     year = year,
                     coverUrl = yandexCoverUrl(raw.text("coverUri")) ?: yandexCoverUrl(raw.text("ogImage"))
@@ -262,7 +265,7 @@ internal class YandexApi(@Volatile private var token: String) {
     private fun confirmReaction(result: Any?) {
         if (result == null || result === JSONObject.NULL || result == false || result == 0 ||
             result is JSONObject && (result.has("error") || result.opt("success") == false)) {
-            throw IOException("Яндекс не подтвердил изменение. Обновляем избранное.")
+            throw IOException(appText(R.string.msg_yandex_didn_t_confirm_the_change))
         }
     }
 
@@ -398,7 +401,7 @@ internal class YandexApi(@Volatile private var token: String) {
             get("/tracks/$trackId/download-info").asArray().objects()
         }
             .filter { it.text("downloadInfoUrl").isNotEmpty() }
-        if (list.isEmpty()) throw StreamFailure(StreamStage.INFO, "Яндекс не отдал ссылку на трек", StreamReason.EMPTY)
+        if (list.isEmpty()) throw StreamFailure(StreamStage.INFO, appText(R.string.msg_yandex_returned_no_track_url), StreamReason.EMPTY)
 
         val candidates = list.map { obj ->
             YandexDownloadCandidate(
@@ -408,12 +411,12 @@ internal class YandexApi(@Volatile private var token: String) {
             )
         }
         val chosen = pickYandexDownloadCandidate(candidates, preferredBitrateKbps)
-            ?: throw StreamFailure(StreamStage.INFO, "Яндекс не отдал подходящий поток", StreamReason.NO_FORMAT)
+            ?: throw StreamFailure(StreamStage.INFO, appText(R.string.msg_no_suitable_yandex_stream), StreamReason.NO_FORMAT)
 
         val descriptor = streamStep(StreamStage.DESCRIPTOR) {
             val (status, body) = http(jsonDescriptorUrl(chosen.url), headers = headers())
             if (status !in 200..299) throw StreamFailure(StreamStage.DESCRIPTOR,
-                "Яндекс: ошибка $status при получении ссылки", StreamReason.HTTP, status)
+                appText(R.string.msg_yandex_error_fetching_track_url, status), StreamReason.HTTP, status)
             JSONObject(body)
         }
         val host = descriptor.text("host")
@@ -423,7 +426,7 @@ internal class YandexApi(@Volatile private var token: String) {
         val issue = if (descriptor.has("error") && host.isEmpty()) StreamReason.RESPONSE
             else mediaDescriptorIssue(host, path, ts, s)
         if (issue != null) {
-            throw StreamFailure(StreamStage.DESCRIPTOR, "Не удалось проверить ответ Яндекса", issue)
+            throw StreamFailure(StreamStage.DESCRIPTOR, appText(R.string.msg_couldn_t_verify_yandex_response), issue)
         }
 
         val sign = MessageDigest.getInstance("MD5")
@@ -455,16 +458,16 @@ internal class YandexApi(@Volatile private var token: String) {
         if (status == 401 || status == 403) throw SessionExpiredError(Source.YANDEX, status)
         if (status !in 200..299) {
             if (path.endsWith("/download-info")) throw StreamFailure(StreamStage.INFO,
-                "Яндекс.Музыка: ошибка $status", StreamReason.HTTP, status)
-            throw IOException("Яндекс.Музыка: ошибка $status")
+                appText(R.string.msg_yandex_music_error, status), StreamReason.HTTP, status)
+            throw IOException(appText(R.string.msg_yandex_music_error, status))
         }
 
         val payload = JSONObject(text)
         if (payload.has("error")) {
             val error = payload.optJSONObject("error")?.text("message")?.ifEmpty { null }
             if (path.endsWith("/download-info")) throw StreamFailure(StreamStage.INFO,
-                "Яндекс.Музыка вернула ошибку", StreamReason.RESPONSE)
-            throw IOException(error ?: "Яндекс.Музыка вернула ошибку")
+                appText(R.string.msg_yandex_music_returned_an_error), StreamReason.RESPONSE)
+            throw IOException(error ?: appText(R.string.msg_yandex_music_returned_an_error))
         }
         return payload.opt("result")
     }
@@ -510,7 +513,7 @@ private fun toTrack(raw: JSONObject): YandexTrack? {
     } else null
     return YandexTrack(
         id = rawId,
-        title = raw.text("title").ifEmpty { "Без названия" },
+        title = raw.text("title").ifEmpty { appText(R.string.msg_untitled) },
         artists = raw.optJSONArray("artists").orEmpty().objects().map { it.text("name") }.filter { it.isNotEmpty() },
         albumId = album?.text("id")?.ifEmpty { null },
         durationMs = raw.optLong("durationMs"),
@@ -550,25 +553,25 @@ internal fun yandexCoverUrl(rawUri: String?): String? {
 
 private val YANDEX_TUNING_ORDER = listOf("moodEnergy", "language", "diversity")
 
-private val YANDEX_TUNING_LABELS: Map<String, Pair<String, Map<String, String>>> = mapOf(
-    "moodEnergy" to ("Настроение" to mapOf(
-        "all" to "Любое",
-        "active" to "Бодрое",
-        "fun" to "Весёлое",
-        "calm" to "Спокойное",
-        "sad" to "Грустное"
+private val YANDEX_TUNING_LABELS: Map<String, Pair<Int, Map<String, Int>>> = mapOf(
+    "moodEnergy" to (R.string.msg_mood to mapOf(
+        "all" to R.string.msg_any,
+        "active" to R.string.msg_energetic,
+        "fun" to R.string.msg_happy,
+        "calm" to R.string.msg_calm,
+        "sad" to R.string.msg_sad
     )),
-    "language" to ("Язык" to mapOf(
-        "any" to "Любой",
-        "russian" to "Русский",
-        "not-russian" to "Иностранный",
-        "without-words" to "Без слов"
+    "language" to (R.string.msg_language to mapOf(
+        "any" to R.string.msg_any_795,
+        "russian" to R.string.msg_russian,
+        "not-russian" to R.string.msg_other_languages,
+        "without-words" to R.string.msg_instrumental
     )),
-    "diversity" to ("Подбор" to mapOf(
-        "default" to "Как обычно",
-        "favorite" to "Любимое",
-        "discover" to "Открытия",
-        "popular" to "Популярное"
+    "diversity" to (R.string.msg_selection to mapOf(
+        "default" to R.string.msg_as_usual,
+        "favorite" to R.string.msg_favorites_801,
+        "discover" to R.string.msg_discoveries,
+        "popular" to R.string.msg_popular
     ))
 )
 
@@ -590,8 +593,8 @@ internal fun buildYandexWaveTuning(
         groups.add(
             WaveTuningGroup(
                 key = key,
-                label = known.first,
-                choices = options.map { id -> WaveChoiceOption(id, known.second[id] ?: id) }
+                labelId = known.first,
+                choices = options.map { id -> WaveChoiceOption(id, known.second[id]) }
             )
         )
     }

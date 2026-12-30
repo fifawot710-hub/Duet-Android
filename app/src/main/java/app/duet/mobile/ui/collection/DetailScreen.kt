@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.collection
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -59,6 +62,7 @@ import kotlinx.coroutines.flow.Flow
  */
 @Composable
 internal fun DetailScreen(
+    localIds: Set<String>,
     detail: CollectionDetail,
     connected: Set<Source>,
     offlineActive: Boolean,
@@ -83,7 +87,7 @@ internal fun DetailScreen(
     swipeRightPlayNext: Boolean,
     swipeLeftAddEnd: Boolean,
     onRemoveFromLocalPlaylist: (playlistId: String, trackKey: String) -> Unit,
-    onMoveInLocalPlaylist: (playlistId: String, fromIndex: Int, toIndex: Int) -> Unit
+    onMoveInLocalPlaylist: (playlistId: String, trackKey: String, delta: Int) -> Unit
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
@@ -112,7 +116,7 @@ internal fun DetailScreen(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Не удалось загрузить треки"
+                error = e.message ?: appText(R.string.msg_couldn_t_load_tracks)
             } finally {
                 loading = false
             }
@@ -120,13 +124,14 @@ internal fun DetailScreen(
     }
 
     val offlineReadyKeys = downloads.doneTrackKeys
-    val playableTracks = remember(tracks, connected, offlineReadyKeys, offlineActive) {
+    val playableTracks = remember(tracks, connected, offlineReadyKeys, offlineActive, localIds) {
         tracks.filter { t ->
-            if (offlineActive) t.source == Source.LOCAL || t.key in offlineReadyKeys
+            if (t.source == Source.LOCAL) t.id in localIds
+            else if (offlineActive) t.key in offlineReadyKeys
             else t.isDirectlyPlayable(connected, offlineReadyKeys)
         }
     }
-    val downloadableTracks = remember(tracks, connected, offlineReadyKeys, offlineActive) {
+    val downloadableTracks = remember(tracks, connected, offlineReadyKeys, offlineActive, localIds) {
         if (offlineActive) emptyList()
         else tracks.filter {
             it.source.isOnlineService && it.available && it.source in connected && it.key !in offlineReadyKeys
@@ -139,14 +144,14 @@ internal fun DetailScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = ink)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, appText(R.string.msg_back), tint = ink)
             }
             Text(
                 text = when {
-                    localPlaylistId != null -> "Плейлист Дуэта"
-                    detail is CollectionDetail.Playlist -> "Плейлист"
-                    detail is CollectionDetail.Album -> "Альбом"
-                    else -> "Исполнитель"
+                    localPlaylistId != null -> appText(R.string.msg_duet_playlist)
+                    detail is CollectionDetail.Playlist -> appText(R.string.msg_playlist)
+                    detail is CollectionDetail.Album -> appText(R.string.msg_album)
+                    else -> appText(R.string.msg_artist)
                 },
                 color = sub,
                 fontSize = 13.sp,
@@ -154,7 +159,7 @@ internal fun DetailScreen(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = if (localPlaylistId != null) "Дуэт" else detail.source.label,
+                text = if (localPlaylistId != null) appText(R.string.app_name) else detail.source.label,
                 color = if (localPlaylistId != null) mint else sky,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
@@ -219,7 +224,7 @@ internal fun DetailScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Слушать", fontWeight = FontWeight.SemiBold)
+                            Text(appText(R.string.msg_play), fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = { onPlayTracks(playableTracks, 0, true) },
@@ -230,7 +235,7 @@ internal fun DetailScreen(
                         ) {
                             Icon(PlayerIcons.Shuffle, null, tint = sky, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Вперемешку", color = ink)
+                            Text(appText(R.string.msg_shuffle), color = ink)
                         }
                     }
                 }
@@ -249,7 +254,7 @@ internal fun DetailScreen(
                         Icon(PlayerIcons.Download, null, tint = mint, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Скачать (${downloadableTracks.size})",
+                            text = appText(R.string.msg_download_46, downloadableTracks.size),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
@@ -263,15 +268,15 @@ internal fun DetailScreen(
                     Column(Modifier.padding(vertical = 8.dp)) {
                         Text(err, color = gold, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
-                        OutlinedButton(onClick = { reloadSeq++ }) { Text("Повторить") }
+                        OutlinedButton(onClick = { reloadSeq++ }) { Text(appText(R.string.msg_retry)) }
                     }
                 }
                 if (!loading && error == null && tracks.isEmpty()) {
                     Text(
                         text = if (localPlaylistId != null) {
-                            "Плейлист пока пуст. Добавьте любые треки через меню ⋮ («Добавить в плейлист…»)."
+                            appText(R.string.msg_this_playlist_is_empty_choose_add)
                         } else {
-                            "Треков не найдено"
+                            appText(R.string.msg_no_tracks_found)
                         },
                         color = sub,
                         fontSize = 14.sp,
@@ -284,8 +289,8 @@ internal fun DetailScreen(
                 val dlRow = downloads.byTrackKey[track.key]
                 val isDownloaded = dlRow?.status == DOWNLOAD_STATUS_DONE
                 val isDownloading = dlRow?.status == DOWNLOAD_STATUS_DOWNLOADING || dlRow?.status == DOWNLOAD_STATUS_QUEUED
-                val playable = if (offlineActive) {
-                    track.source == Source.LOCAL || isDownloaded
+                val playable = if (track.source == Source.LOCAL) track.id in localIds else if (offlineActive) {
+                    isDownloaded
                 } else {
                     track.isDirectlyPlayable(connected, offlineReadyKeys)
                 }
@@ -306,7 +311,7 @@ internal fun DetailScreen(
                             .fillMaxWidth()
                             .clip(rounded)
 
-                            .then(if (playable || isCurrent) Modifier.clickable {
+                            .then(if (playable || (isCurrent && track.source != Source.LOCAL)) Modifier.clickable {
                                 if (isCurrent) {
                                     onTogglePlayPause()
                                 } else {
@@ -346,10 +351,10 @@ internal fun DetailScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val subLine = when {
-                                !playable && offlineActive -> listOfNotNull(track.artist.ifBlank { null }, "Не скачан").joinToString(" · ")
-                                !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
+                                !playable && offlineActive && track.source != Source.LOCAL -> listOfNotNull(track.artist.ifBlank { null }, appText(R.string.msg_not_downloaded)).joinToString(" · ")
+                                !playable -> listOfNotNull(track.artist.ifBlank { null }, appText(R.string.msg_unavailable_20)).joinToString(" · ")
                                 isCurrent -> listOfNotNull(
-                                    if (isPlaying) "Играет" else "На паузе",
+                                    if (isPlaying) appText(R.string.msg_playing) else appText(R.string.msg_paused),
                                     track.artist.ifBlank { null }
                                 ).joinToString(" · ")
                                 else -> track.artist
@@ -369,7 +374,7 @@ internal fun DetailScreen(
                         if (isDownloaded) {
                             Icon(
                                 imageVector = PlayerIcons.DownloadDone,
-                                contentDescription = "Скачан оффлайн",
+                                contentDescription = appText(R.string.msg_downloaded),
                                 tint = mint,
                                 modifier = Modifier.padding(end = 4.dp).size(16.dp)
                             )
@@ -392,7 +397,7 @@ internal fun DetailScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .semantics {
-                                        contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                                        contentDescription = if (liked) appText(R.string.msg_remove_from_favorites) else appText(R.string.msg_add_to_favorites)
                                     }
                             ) {
                                 Icon(
@@ -405,63 +410,63 @@ internal fun DetailScreen(
                         }
                         Box {
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
+                                Icon(Icons.Default.MoreVert, appText(R.string.msg_track_actions_52), tint = sub)
                             }
                             ActionSheet(expanded = menuOpen, startExpanded = true, onDismissRequest = { menuOpen = false }) {
                                 if (playable) {
-                                    TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
+                                    TrackActionItem(MusicSymbol.PLAY_NEXT, appText(R.string.msg_play_next),
                                         onClick = { menuOpen = false; onPlayNext(track) }
                                     )
-                                    TrackActionItem(MusicSymbol.APPEND, "Добавить в конец очереди",
+                                    TrackActionItem(MusicSymbol.APPEND, appText(R.string.msg_add_to_end_of_queue),
                                         onClick = { menuOpen = false; onAddToEnd(track) }
                                     )
                                     if (!offlineActive && (track.source in connected || (track.source == Source.LOCAL && connected.isNotEmpty()))) {
-                                        TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
+                                        TrackActionItem(MusicSymbol.WAVE, appText(R.string.msg_track_radio),
                                             onClick = { menuOpen = false; onStartTrackWave(track) }
                                         )
                                     }
                                 }
                                 if (localPlaylistId == null) {
-                                    TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
+                                    TrackActionItem(MusicSymbol.PLAYLIST, appText(R.string.msg_add_to_playlist),
                                         onClick = { menuOpen = false; onAddToPlaylist(track) }
                                     )
                                 }
                                 if (track.artist.isNotBlank()) {
-                                    TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                    TrackActionItem(MusicSymbol.ARTIST, appText(R.string.msg_go_to_artist),
                                         onClick = { menuOpen = false; onOpenArtist(track) }
                                     )
                                 }
                                 if (detail !is CollectionDetail.Album && !offlineActive && track.source.isOnlineService && track.source in connected) {
-                                    TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                    TrackActionItem(MusicSymbol.ALBUM, appText(R.string.msg_open_album),
                                         onClick = { menuOpen = false; onOpenAlbum(track) }
                                     )
                                 }
                                 if (track.source.isOnlineService && track.available) {
                                     if (isDownloaded || isDownloading) {
-                                        TrackActionItem(MusicSymbol.DELETE, "Удалить из загрузок",
+                                        TrackActionItem(MusicSymbol.DELETE, appText(R.string.msg_remove_download),
                                             onClick = { menuOpen = false; onRemoveDownload(track) }
                                         )
                                     } else if (!offlineActive && track.source in connected) {
-                                        TrackActionItem(MusicSymbol.DOWNLOAD, "Скачать",
+                                        TrackActionItem(MusicSymbol.DOWNLOAD, appText(R.string.msg_download),
                                             onClick = { menuOpen = false; onDownloadTracks(listOf(track)) }
                                         )
                                     }
                                 }
-                                TrackActionItem(MusicSymbol.SHARE, "Поделиться",
+                                TrackActionItem(MusicSymbol.SHARE, appText(R.string.msg_share),
                                     onClick = { menuOpen = false; context.shareTrack(track) }
                                 )
                                 if (localPlaylistId != null) {
                                     if (idx > 0) {
-                                        TrackActionItem(MusicSymbol.UP, "Поднять выше",
-                                            onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, idx, idx - 1) }
+                                        TrackActionItem(MusicSymbol.UP, appText(R.string.msg_move_up),
+                                            onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, track.key, -1) }
                                         )
                                     }
                                     if (idx < tracks.lastIndex) {
-                                        TrackActionItem(MusicSymbol.DOWN, "Опустить ниже",
-                                            onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, idx, idx + 1) }
+                                        TrackActionItem(MusicSymbol.DOWN, appText(R.string.msg_move_down),
+                                            onClick = { menuOpen = false; onMoveInLocalPlaylist(localPlaylistId, track.key, +1) }
                                         )
                                     }
-                                    TrackActionItem(MusicSymbol.REMOVE, "Убрать из плейлиста",
+                                    TrackActionItem(MusicSymbol.REMOVE, appText(R.string.msg_remove_from_playlist),
                                         onClick = { menuOpen = false; onRemoveFromLocalPlaylist(localPlaylistId, track.key) }
                                     )
                                 }

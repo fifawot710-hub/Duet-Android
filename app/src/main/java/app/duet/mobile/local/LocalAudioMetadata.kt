@@ -1,5 +1,8 @@
 package app.duet.mobile.local
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.database.LocalFolderRow
@@ -9,20 +12,24 @@ import java.nio.charset.Charset
 import java.security.MessageDigest
 
 internal enum class LocalFolderMode(
-    val label: String,
-    val shortLabel: String,
-    val hint: String
+    private val labelId: Int,
+    private val shortLabelId: Int,
+    private val hintId: Int
 ) {
     ALWAYS_IN_LIBRARY(
-        label = "Всегда в библиотеке",
-        shortLabel = "Всегда",
-        hint = "Видна вместе с VK и Яндексом и в оффлайн-режиме"
+        labelId = R.string.msg_always_in_library,
+        shortLabelId = R.string.msg_always,
+        hintId = R.string.msg_show_alongside_vk_and_yandex_and
     ),
     OFFLINE_ONLY(
-        label = "Только в оффлайне",
-        shortLabel = "Только оффлайн",
-        hint = "Показывается только при включённом оффлайн-режиме (без дублей с облаком)"
+        labelId = R.string.msg_only_when_offline,
+        shortLabelId = R.string.msg_offline_only,
+        hintId = R.string.msg_show_only_in_offline_mode_to
     );
+
+    val label: String get() = appText(labelId)
+    val shortLabel: String get() = appText(shortLabelId)
+    val hint: String get() = appText(hintId)
 
     companion object {
         fun fromName(raw: String?): LocalFolderMode =
@@ -96,7 +103,7 @@ internal fun repairCyrillicMojibake(raw: String): String {
  */
 internal fun parseFilenameMetadata(fileName: String): Pair<String, String> {
     val withoutExt = fileName.substringBeforeLast('.').trim()
-    if (withoutExt.isEmpty()) return "" to "Без названия"
+    if (withoutExt.isEmpty()) return "" to appText(R.string.msg_untitled)
     val stripped = LEADING_TRACK_NO.replaceFirst(withoutExt, "").trim().ifEmpty { withoutExt }
     val cleaned = if (' ' !in stripped && '_' in stripped) stripped.replace('_', ' ') else stripped
     val parts = DASH_SPLIT.split(cleaned, limit = 2)
@@ -111,7 +118,7 @@ internal fun extractDisplayFolderName(treeUri: String): String {
     val decoded = runCatching { URLDecoder.decode(treeUri, "UTF-8") }.getOrDefault(treeUri)
     val afterColon = decoded.substringAfterLast(':', decoded)
     val lastSeg = afterColon.trimEnd('/').substringAfterLast('/')
-    return lastSeg.ifBlank { "Папка телефона" }
+    return lastSeg.ifBlank { appText(R.string.msg_device_folder) }
 }
 
 internal fun filterLocalTracksForMode(

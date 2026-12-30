@@ -36,43 +36,32 @@ internal fun <T> unshuffleQueue(
     currentItems: List<T>,
     currentIndex: Int,
     keyOf: (T) -> String
+): Pair<List<T>, Int> = restoreOrder(originalItems.map(keyOf), currentItems, currentIndex, keyOf)
+
+internal fun <T> restoreOrder(
+    originalKeys: List<String>,
+    currentItems: List<T>,
+    currentIndex: Int,
+    keyOf: (T) -> String
 ): Pair<List<T>, Int> {
     if (currentItems.isEmpty()) return emptyList<T>() to 0
     val safeIndex = currentIndex.coerceIn(0, currentItems.lastIndex)
-    val activeKey = keyOf(currentItems[safeIndex])
-    if (originalItems.isEmpty()) return currentItems to safeIndex
-
-    // Count occurrences still present in currentItems (supports duplicate keys safely).
-    val remainingCounts = HashMap<String, Int>(currentItems.size)
-    val byKey = HashMap<String, ArrayDeque<T>>(currentItems.size)
-    for (item in currentItems) {
-        val k = keyOf(item)
-        remainingCounts[k] = (remainingCounts[k] ?: 0) + 1
-        byKey.getOrPut(k) { ArrayDeque() }.addLast(item)
+    // Store positions, not just track IDs. Even older queues with repeated
+    // keys must keep the actual active occurrence, not the first matching ID.
+    val positions = HashMap<String, ArrayDeque<Int>>()
+    currentItems.forEachIndexed { index, item ->
+        positions.getOrPut(keyOf(item)) { ArrayDeque() }.addLast(index)
     }
-
+    val used = BooleanArray(currentItems.size)
     val restored = ArrayList<T>(currentItems.size)
-    for (orig in originalItems) {
-        val k = keyOf(orig)
-        val count = remainingCounts[k] ?: 0
-        if (count > 0) {
-            remainingCounts[k] = count - 1
-            val live = byKey[k]?.removeFirstOrNull() ?: orig
-            restored.add(live)
-        }
+    var targetIndex = 0
+    fun append(i: Int) {
+        if (i == safeIndex) targetIndex = restored.size
+        restored.add(currentItems[i])
+        used[i] = true
     }
-    // Preserve any items added (Play Next / Add to End) while shuffled.
-    for (item in currentItems) {
-        val k = keyOf(item)
-        val count = remainingCounts[k] ?: 0
-        if (count > 0) {
-            remainingCounts[k] = count - 1
-            val live = byKey[k]?.removeFirstOrNull() ?: item
-            restored.add(live)
-        }
-    }
-
-    val targetIndex = restored.indexOfFirst { keyOf(it) == activeKey }.coerceAtLeast(0)
+    for (key in originalKeys) positions[key]?.removeFirstOrNull()?.let(::append)
+    for (i in currentItems.indices) if (!used[i]) append(i)
     return restored to targetIndex
 }
 

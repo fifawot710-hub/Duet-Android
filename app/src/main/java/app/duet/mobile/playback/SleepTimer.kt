@@ -52,14 +52,18 @@ internal object PlaybackCommands {
         putString(ARG_WAVE_MODE, modeName)
     }
 
+    const val ARG_TRACK_WAVE_SOURCE = "track_wave_source"
+
     fun trackWaveBundle(
         serviceName: String,
         trackId: String,
         title: String,
         artist: String,
         durationMs: Long,
-        coverUrl: String?
+        coverUrl: String?,
+        choice: TrackWaveSource
     ): Bundle = Bundle().apply {
+        putString(ARG_TRACK_WAVE_SOURCE, choice.name)
         putString(ARG_SEED_SERVICE, serviceName)
         putString(ARG_SEED_ID, trackId)
         putString(ARG_SEED_TITLE, title)

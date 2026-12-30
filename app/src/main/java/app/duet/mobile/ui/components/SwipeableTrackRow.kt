@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -119,7 +122,7 @@ internal fun SwipeableTrackRow(
                 contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(
-                    text = if (if (isRight) right != 3 else left == 2) "Следующим" else "В конец очереди",
+                    text = if (if (isRight) right != 3 else left == 2) appText(R.string.msg_play_next_496) else appText(R.string.msg_add_to_end),
                     color = textColor,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold

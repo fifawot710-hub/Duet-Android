@@ -43,6 +43,18 @@ class LibraryRepositoryTest {
         repository.refresh(source, user, previous, load) { shown.add(it) }
     }
 
+    @Test fun offlineUsesOnlyVerifiedOwnerCacheAndNeverFetchesOrWrites() = runBlocking {
+        store.rows[owner] = listOf(a)
+        var calls = 0
+        for (user in listOf(owner, LibraryOwner.from(source, "account-b"))) {
+            repository.refresh(source, user, null, null, cacheOnly = true,
+                fetch = { calls++; FetchedLibrary(listOf(b)) }, show = shown::add)
+        }
+        assertEquals(0, calls)
+        assertEquals(0, store.writes)
+        assertEquals(listOf(a), shown.single().tracks)
+    }
+
     @Test fun neverUsesNamesOrOneAnonymousBucket() {
         assertNull(LibraryOwner.from(source, " "))
         assertNull(LibraryOwner.from(source, null))
@@ -111,7 +123,44 @@ class LibraryRepositoryTest {
         store.failRead = true
         refresh { FetchedLibrary(listOf(a)) }
         assertEquals(listOf(a), shown.single().tracks)
-        assertEquals(listOf(a), store.rows[owner])
+        assertEquals(LibraryIssue.STORAGE, shown.single().issue)
+        assertEquals(0, store.writes)
+    }
+
+    @Test fun failedReadCannotWipeCacheEvenIfServerReportsSuccess() = runBlocking {
+        val saved = List(100) { a.copy(id = it.toString()) }
+        store.rows[owner] = saved
+        store.failRead = true
+        refresh { FetchedLibrary(emptyList()) }
+        assertEquals(LibraryIssue.STORAGE, shown.last().issue)
+        assertEquals(saved, store.rows[owner])
+        store.failRead = false
+        refresh { FetchedLibrary(emptyList()) }
+        assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
+        assertEquals(saved, store.rows[owner])
+        assertEquals(0, store.writes)
+    }
+
+    @Test fun massDropConfirmationBelongsToOneAccountAndExactTrackSet() = runBlocking {
+        val other = requireNotNull(LibraryOwner.from(source, "account-b"))
+        val saved = List(100) { a.copy(id = it.toString()) }
+        store.rows[owner] = saved
+        store.rows[other] = saved
+        val short = saved.take(70)
+        refresh { FetchedLibrary(short) }
+        val consent = requireNotNull(shown.last().proposal)
+        suspend fun confirm(who: LibraryOwner, next: List<Track>) {
+            repository.refresh(source, who, null, consent, fetch = { FetchedLibrary(next) }, show = shown::add)
+        }
+        confirm(other, short)
+        assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
+        confirm(owner, saved.takeLast(70))
+        assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
+        assertEquals(0, store.writes)
+        confirm(owner, short)
+        assertEquals(short, store.rows[owner])
+        assertEquals(saved, store.rows[other])
+        assertEquals(1, store.writes)
     }
 
     @Test fun cancelledFetchDoesNotPublishOrPersist() = runBlocking {

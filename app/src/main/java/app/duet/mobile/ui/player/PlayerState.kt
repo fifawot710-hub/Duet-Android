@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.os.Bundle
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,9 +80,12 @@ internal fun canSkipNext(index: Int, count: Int, repeatMode: Int): Boolean {
     return index in 0 until (count - 1) || repeatMode == Player.REPEAT_MODE_ALL
 }
 
+internal fun showsPause(wantsPlay: Boolean, state: Int): Boolean =
+    wantsPlay && (state == Player.STATE_BUFFERING || state == Player.STATE_READY)
+
 internal fun togglePlayPause(player: MediaController?) {
     if (player == null || !player.isConnected) return
-    if (player.isPlaying) {
+    if (showsPause(player.playWhenReady, player.playbackState)) {
         player.pause()
     } else {
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0)
@@ -154,6 +160,7 @@ internal class PlayerUiState(
     val errorMessage: String?,
     private val coverLookup: Map<String, String>
 ) {
+    val showPause: Boolean get() = playing || buffering
     val hasQueue: Boolean get() = items.isNotEmpty()
     val currentItem: MediaItem? get() = items.getOrNull(index)
     val currentMediaId: String? get() = currentItem?.mediaId
@@ -168,7 +175,7 @@ internal class PlayerUiState(
 
     fun toTrack(item: MediaItem): Track? {
         val (source, nativeId) = parseMediaKey(item.mediaId) ?: return null
-        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Без названия" }
+        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { appText(R.string.msg_untitled) }
         val artist = item.mediaMetadata.artist?.toString().orEmpty()
         val dur = item.mediaMetadata.durationMs?.coerceAtLeast(0L) ?: 0L
         return runCatching {
@@ -225,7 +232,7 @@ internal fun rememberPlayerUiState(
         }
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, androidx.compose.ui.platform.LocalResources.current) {
         if (player == null) return@DisposableEffect onDispose {}
         fun sync(reload: Boolean) {
             val count = player.mediaItemCount
@@ -234,7 +241,7 @@ internal fun rememberPlayerUiState(
             }
             index = player.currentMediaItemIndex
             playing = player.isPlaying
-            buffering = player.playbackState == Player.STATE_BUFFERING
+            buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
             seekable = player.isCurrentMediaItemSeekable
             repeatMode = player.repeatMode
             val metaDuration = player.currentMediaItem?.mediaMetadata?.durationMs?.coerceAtLeast(0L) ?: 0L
@@ -243,10 +250,10 @@ internal fun rememberPlayerUiState(
             errorMessage = player.playerError?.let { err ->
                 val key = player.currentMediaItem?.mediaId.orEmpty()
                 when {
-                    localId(key) != null -> "Локальный файл не найден или перемещён. Пересканируйте папку в «Настройках → Загрузки и оффлайн»."
-                    previewId(key) != null -> "Не удалось загрузить фрагмент Яндекса. Попробуй ещё раз или выбери другой трек."
-                    fullId(key) != null -> "Полный трек не загрузился. Проверь интернет и вход в «Настройках → Аккаунты». Фрагмент не подставлен."
-                    vkId(key) != null -> "Трек VK не загрузился. Проверь интернет и вход в «Настройках → Аккаунты»."
+                    localId(key) != null -> appText(R.string.msg_local_file_missing_or_moved_rescan)
+                    previewId(key) != null -> appText(R.string.msg_couldn_t_load_the_yandex_preview)
+                    fullId(key) != null -> appText(R.string.msg_couldn_t_load_the_full_track)
+                    vkId(key) != null -> appText(R.string.msg_couldn_t_load_the_vk_track)
                     else -> playbackMessage(err)
                 }
             }

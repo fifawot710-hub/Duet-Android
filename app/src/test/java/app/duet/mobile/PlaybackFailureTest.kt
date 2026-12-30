@@ -12,7 +12,7 @@ import java.net.SocketTimeoutException
 import org.junit.Assert.*
 import org.junit.Test
 
-class PlaybackFailureTest {
+class PlaybackFailureTest : app.duet.mobile.LocalizedTest() {
     @Test fun descriptorAcceptsAsciiHexTimestampsOnly() {
         fun accepts(ts: String) = validMediaDescriptor("cache.yandex.net", "/path", ts)
         for (ts in listOf("0", "1234", "12ab", "12AB", "00aB9", "f".repeat(32))) {

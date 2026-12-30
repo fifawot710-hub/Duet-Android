@@ -10,7 +10,6 @@ import app.duet.mobile.database.LibraryRepository
 import app.duet.mobile.database.LibraryStore
 import app.duet.mobile.database.isSuspiciousDrop
 import app.duet.mobile.queue.playlist
-import app.duet.mobile.security.AccountHint
 import app.duet.mobile.security.AccountHintStore
 import app.duet.mobile.sources.SessionExpiredError
 import app.duet.mobile.sources.yandex.YandexLikedRefs
@@ -23,7 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class SyncStage3Test {
+class SyncStage3Test : app.duet.mobile.LocalizedTest() {
     @get:Rule val folder = TemporaryFolder()
 
     private class MemoryLibraryStore : LibraryStore {
@@ -113,7 +112,7 @@ class SyncStage3Test {
 
         val shown = mutableListOf<LibraryPart>()
         // Glitch returns 0 tracks -> keep initial 100 and report MASS_DROP.
-        repo.refresh(Source.VK, owner, null, allowMassDrop = false, fetch = { FetchedLibrary(emptyList()) }) {
+        repo.refresh(Source.VK, owner, null, approved = null, fetch = { FetchedLibrary(emptyList()) }) {
             shown.add(it)
         }
         assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
@@ -121,14 +120,20 @@ class SyncStage3Test {
         assertEquals(0, store.writes)
 
         // 21% drop -> still blocked.
-        repo.refresh(Source.VK, owner, initial, allowMassDrop = false, fetch = { FetchedLibrary(initial.take(79)) }) {
+        repo.refresh(Source.VK, owner, initial, approved = null, fetch = { FetchedLibrary(initial.take(79)) }) {
             shown.add(it)
         }
         assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
         assertEquals(0, store.writes)
 
-        // Explicit confirmation -> persists new list.
-        repo.refresh(Source.VK, owner, initial, allowMassDrop = true, fetch = { FetchedLibrary(initial.take(50)) }) {
+        // A new response requires its own confirmation.
+        val first = requireNotNull(shown.last().proposal)
+        repo.refresh(Source.VK, owner, initial, approved = first, fetch = { FetchedLibrary(initial.take(50)) }) {
+            shown.add(it)
+        }
+        assertEquals(LibraryIssue.MASS_DROP, shown.last().issue)
+        assertEquals(initial, store.data[owner])
+        repo.refresh(Source.VK, owner, initial, approved = shown.last().proposal, fetch = { FetchedLibrary(initial.take(50)) }) {
             shown.add(it)
         }
         assertNull(shown.last().issue)
@@ -144,11 +149,11 @@ class SyncStage3Test {
         val repo = LibraryRepository(store)
         val shown = mutableListOf<LibraryPart>()
 
-        repo.refresh(Source.YANDEX, owner, null, allowMassDrop = false, fetch = { _ -> throw IOException("offline") }) { shown.add(it) }
+        repo.refresh(Source.YANDEX, owner, null, approved = null, fetch = { _ -> throw IOException("offline") }) { shown.add(it) }
         assertEquals(LibraryIssue.NETWORK, shown.last().issue)
         assertEquals(initial, shown.last().tracks)
 
-        repo.refresh(Source.YANDEX, owner, null, allowMassDrop = false, fetch = { _ -> throw SessionExpiredError(Source.YANDEX) }) { shown.add(it) }
+        repo.refresh(Source.YANDEX, owner, null, approved = null, fetch = { _ -> throw SessionExpiredError(Source.YANDEX) }) { shown.add(it) }
         assertEquals(LibraryIssue.AUTH_EXPIRED, shown.last().issue)
         assertEquals(0, store.writes)
     }
@@ -161,7 +166,7 @@ class SyncStage3Test {
         val repo = LibraryRepository(store)
 
         val shown = mutableListOf<LibraryPart>()
-        repo.refresh(Source.VK, owner, null, allowMassDrop = false, fetch = { _ -> FetchedLibrary(listOf(t1.copy(available = false))) }) {
+        repo.refresh(Source.VK, owner, null, approved = null, fetch = { _ -> FetchedLibrary(listOf(t1.copy(available = false))) }) {
             shown.add(it)
         }
         assertNull(shown.last().issue)
@@ -186,16 +191,13 @@ class SyncStage3Test {
         assertEquals(1, plan.start)
     }
 
-    @Test fun accountHintStorePersistsReadsClearsAndSurvivesCorruption() {
+    @Test fun legacyHintCleanupRemovesCompleteAndInterruptedRecords() {
+        val hint = File(folder.root, "account-VK.bin").apply { writeBytes(byteArrayOf(9, 1, 2, 3)) }
+        val pending = File(folder.root, "account-VK.bin.pending").apply { writeText("test") }
         val hints = AccountHintStore(folder.root, Source.VK)
-        assertNull(hints.read())
-        hints.write(AccountHint("12345", "Тест Пользователь"))
-        assertEquals(AccountHint("12345", "Тест Пользователь"), hints.read())
-        hints.clear()
-        assertNull(hints.read())
-
-        File(folder.root, "account-VK.bin").writeBytes(byteArrayOf(9, 1, 2, 3))
-        assertNull(hints.read())
+        repeat(2) { hints.clear() }
+        assertFalse(hint.exists())
+        assertFalse(pending.exists())
     }
 
     @Test fun exportedSchemasKeepV1V2AndAddV3Available() {

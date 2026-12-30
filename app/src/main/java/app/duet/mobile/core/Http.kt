@@ -1,5 +1,8 @@
 package app.duet.mobile.core
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -82,13 +85,13 @@ internal fun java.io.InputStream.readBounded(limit: Int, cancelled: () -> Boolea
         if (cancelled()) throw kotlinx.coroutines.CancellationException()
         val n = read(buf)
         if (n < 0) return result.toByteArray()
-        if (n > limit - result.size()) throw java.io.IOException("Превышен размер ответа")
+        if (n > limit - result.size()) throw java.io.IOException(appText(R.string.msg_response_too_large))
         result.write(buf, 0, n)
     }
 }
 
 internal fun requireCompleteBody(expected: Long, actual: Long) {
     if (actual <= 0 || (expected >= 0 && expected != actual)) {
-        throw java.io.IOException("Размер файла не совпадает с ответом сервера")
+        throw java.io.IOException(appText(R.string.msg_file_size_doesn_t_match_the))
     }
 }

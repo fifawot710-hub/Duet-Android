@@ -11,7 +11,7 @@ import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 
-class PlaybackAudioTest {
+class PlaybackAudioTest : app.duet.mobile.LocalizedTest() {
     @Test fun normalizationCutsLoudYandexTrackAndRespectsTruePeakHeadroom() {
         // Loud modern track (-7 LUFS, -0.2 dBTP) normalized to -14 LUFS -> -7 dB cut.
         val loudGain = computeNormalizationGainDb(

@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.core.WaveFeedbackEvent
@@ -9,6 +12,8 @@ import app.duet.mobile.queue.fullId
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 
 internal data class WaveStatus(
@@ -48,6 +53,18 @@ internal class WaveEngine(
     private var startedAt: Long? = null
     private var accumulatedMs = 0L
 
+    // Reporting to the service is best effort; cancellation must always win.
+    private suspend fun feedback(event: WaveFeedbackEvent, id: String?, elapsed: Int?) {
+        try {
+            sendYandexFeedback(event, id, elapsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A failed report must not stop playback.
+        }
+        currentCoroutineContext().ensureActive()
+    }
+
     fun onPlayingChanged(isPlaying: Boolean) {
         if (playing == isPlaying) return
         val now = nowMs()
@@ -66,9 +83,9 @@ internal class WaveEngine(
         val services = mode.services(connectedServices())
         if (services.isEmpty()) {
             val msg = when (mode) {
-                WaveMode.YANDEX -> "Войдите в Яндекс Музыку в «Настройках → Аккаунты»"
-                WaveMode.VK -> "Войдите в VK в «Настройках → Аккаунты»"
-                WaveMode.ALL -> "Подключите Яндекс или VK в «Настройках → Аккаунты»"
+                WaveMode.YANDEX -> appText(R.string.msg_sign_in_to_yandex_music_in_774)
+                WaveMode.VK -> appText(R.string.msg_sign_in_to_vk_in_settings)
+                WaveMode.ALL -> appText(R.string.msg_connect_yandex_or_vk_in_settings_776)
             }
             status = WaveStatus(active = false, mode = mode, loading = false, error = msg)
             throw IOException(msg)
@@ -83,25 +100,26 @@ internal class WaveEngine(
         accumulatedMs = 0L
         status = WaveStatus(active = false, mode = mode, loading = true, error = null)
 
+        val pending = status
         val tracks = try {
             fetchBatch(services)
         } catch (e: CancellationException) {
-            status = status.copy(loading = false)
+            if (status === pending) status = pending.copy(loading = false)
             throw e
         } catch (e: Exception) {
-            status = WaveStatus(active = false, mode = mode, loading = false, error = e.message ?: "Не удалось запустить волну")
+            status = WaveStatus(active = false, mode = mode, loading = false, error = e.message ?: appText(R.string.msg_couldn_t_start_my_wave))
             throw e
         }
 
         if (tracks.isEmpty()) {
-            val msg = "Не удалось получить треки волны"
+            val msg = appText(R.string.msg_couldn_t_load_radio_tracks)
             status = WaveStatus(active = false, mode = mode, loading = false, error = msg)
             throw IOException(msg)
         }
 
         status = WaveStatus(active = true, mode = mode, loading = false, error = null)
         if (tracks.any { it.source == Source.YANDEX }) {
-            runCatching { sendYandexFeedback(WaveFeedbackEvent.RADIO_STARTED, null, null) }
+            feedback(WaveFeedbackEvent.RADIO_STARTED, null, null)
         }
         return tracks
     }
@@ -118,7 +136,7 @@ internal class WaveEngine(
             .ifEmpty { seed.title }
 
         if (seed.source !in connectedServices()) {
-            val msg = "Войдите в ${seed.source.label} в «Настройках → Аккаунты»"
+            val msg = appText(R.string.msg_sign_in_to_in_settings_accounts, seed.source.label)
             status = WaveStatus(active = false, mode = mode, loading = false, error = msg)
             throw IOException(msg)
         }
@@ -140,20 +158,21 @@ internal class WaveEngine(
             seedLabel = label
         )
 
+        val pending = status
         val tracks = try {
             fetchBatch(listOf(seed.source))
         } catch (e: CancellationException) {
-            status = status.copy(loading = false)
+            if (status === pending) status = pending.copy(loading = false)
             throw e
         } catch (e: Exception) {
             seedTrack = null
-            status = WaveStatus(active = false, mode = mode, loading = false, error = e.message ?: "Не удалось запустить волну по треку")
+            status = WaveStatus(active = false, mode = mode, loading = false, error = e.message ?: appText(R.string.msg_couldn_t_start_track_radio))
             throw e
         }
 
         if (tracks.isEmpty()) {
             seedTrack = null
-            val msg = "Не удалось подобрать похожие треки"
+            val msg = appText(R.string.msg_couldn_t_find_similar_tracks)
             status = WaveStatus(active = false, mode = mode, loading = false, error = msg)
             throw IOException(msg)
         }
@@ -167,7 +186,7 @@ internal class WaveEngine(
             seedLabel = label
         )
         if (seed.source == Source.YANDEX) {
-            runCatching { sendYandexFeedback(WaveFeedbackEvent.RADIO_STARTED, seed.id, null) }
+            feedback(WaveFeedbackEvent.RADIO_STARTED, seed.id, null)
         }
         return tracks
     }
@@ -180,12 +199,13 @@ internal class WaveEngine(
             return emptyList()
         }
         status = status.copy(loading = true, error = null)
+        val pending = status
         return try {
             val fresh = fetchBatch(services)
             status = status.copy(loading = false)
             fresh
         } catch (e: CancellationException) {
-            status = status.copy(loading = false)
+            if (status === pending) status = pending.copy(loading = false)
             throw e
         } catch (e: Exception) {
             status = status.copy(loading = false, error = e.message)
@@ -199,6 +219,8 @@ internal class WaveEngine(
 
     suspend fun onTrackTransition(newMediaId: String?, autoEnded: Boolean) {
         if (!status.active) return
+        // The current song may be from Yandex even when the station is VK.
+        if (status.mode == WaveMode.VK) return
         val nextYandexId = newMediaId?.let { fullId(it) }
         val prevId = activeYandexTrackId
         if (prevId != null && prevId == nextYandexId && !autoEnded) return
@@ -210,10 +232,10 @@ internal class WaveEngine(
         startedAt = if (playing && nextYandexId != null) now else null
         if (prevId != null) {
             val event = if (autoEnded) WaveFeedbackEvent.TRACK_FINISHED else WaveFeedbackEvent.SKIP
-            runCatching { sendYandexFeedback(event, prevId, (elapsed / 1000L).toInt()) }
+            feedback(event, prevId, (elapsed / 1000L).toInt())
         }
         if (nextYandexId != null && activeYandexTrackId == nextYandexId) {
-            runCatching { sendYandexFeedback(WaveFeedbackEvent.TRACK_STARTED, nextYandexId, null) }
+            feedback(WaveFeedbackEvent.TRACK_STARTED, nextYandexId, null)
         }
     }
 

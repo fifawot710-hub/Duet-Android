@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.search
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -128,11 +131,11 @@ internal fun SearchScreen(
         trailingIcon = {
             if (state.query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, "Очистить поиск")
+                    Icon(Icons.Default.Close, appText(R.string.msg_clear_search))
                 }
             }
         },
-        placeholder = { Text("Треки, плейлисты, альбомы, артисты", color = sub) },
+        placeholder = { Text(appText(R.string.msg_tracks_playlists_albums_artists), color = sub) },
         shape = rounded,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
@@ -183,7 +186,7 @@ internal fun SearchScreen(
             FilterChip(
                 selected = serviceFilter == s,
                 onClick = { serviceFilter = s; focus.clearFocus() },
-                label = { Text(s?.label ?: "Все сервисы", color = if (serviceFilter == s) paper else color) },
+                label = { Text(s?.label ?: appText(R.string.msg_all_services), color = if (serviceFilter == s) paper else color) },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = color)
             )
@@ -196,7 +199,7 @@ internal fun SearchScreen(
 
     if (offlineActive) {
         Text(
-            text = "Включён оффлайн-режим. Глобальный поиск по каталогам Яндекса и VK недоступен без сети — используйте строку поиска в «Избранном» для локальных и скачанных треков.",
+            text = appText(R.string.msg_offline_mode_is_on_yandex_and),
             color = sub,
             fontSize = 14.sp,
             modifier = Modifier.padding(top = 16.dp)
@@ -212,7 +215,7 @@ internal fun SearchScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Подключите Яндекс или VK в «Настройках → Аккаунты», чтобы искать музыку по каталогам.",
+                appText(R.string.msg_connect_yandex_or_vk_in_settings),
                 color = sub,
                 fontSize = 14.sp
             )
@@ -220,7 +223,7 @@ internal fun SearchScreen(
                 onClick = onOpenAccounts,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Подключить аккаунты", color = sky)
+                Text(appText(R.string.msg_connect_accounts), color = sky)
             }
         }
         return
@@ -229,13 +232,13 @@ internal fun SearchScreen(
     if (state.query.isBlank() && !state.searched) {
         Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
             Text(
-                "Введите название песни, исполнителя, альбома или плейлиста.",
+                appText(R.string.msg_enter_a_track_artist_album_or),
                 color = sub,
                 fontSize = 14.sp
             )
             if (state.recent.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                Text("НЕДАВНИЕ ЗАПРОСЫ", color = sub, fontSize = 11.sp, letterSpacing = 1.4.sp)
+                Text(appText(R.string.msg_recent_searches), color = sub, fontSize = 11.sp, letterSpacing = 1.4.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -272,7 +275,7 @@ internal fun SearchScreen(
         (!showArtists || filtered.artists.isEmpty())
 
     if (!state.loading && state.searched && visibleEmpty) {
-        Text("Ничего не найдено", color = sub, fontSize = 15.sp, modifier = Modifier.padding(top = 18.dp))
+        Text(appText(R.string.msg_no_results), color = sub, fontSize = 15.sp, modifier = Modifier.padding(top = 18.dp))
         return
     }
 
@@ -284,10 +287,10 @@ internal fun SearchScreen(
         if (showTracks && shownTracks.isNotEmpty()) {
             item(key = "sec-tracks") {
                 SectionHeader(
-                    title = "Треки",
+                    title = appText(R.string.msg_tracks),
                     count = filtered.tracks.size,
                     actionLabel = if (category == SearchCategory.ALL && filtered.tracks.size > PREVIEW_TRACKS_COUNT) {
-                        "Все (${filtered.tracks.size})"
+                        appText(R.string.msg_all_318, filtered.tracks.size)
                     } else null,
                     onAction = { category = SearchCategory.TRACKS }
                 )
@@ -351,9 +354,9 @@ internal fun SearchScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val subLine = when {
-                                !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
+                                !playable -> listOfNotNull(track.artist.ifBlank { null }, appText(R.string.msg_unavailable_20)).joinToString(" · ")
                                 isCurrent -> listOfNotNull(
-                                    if (isPlaying) "Играет" else "На паузе",
+                                    if (isPlaying) appText(R.string.msg_playing) else appText(R.string.msg_paused),
                                     track.artist.ifBlank { null }
                                 ).joinToString(" · ")
                                 else -> track.artist
@@ -381,7 +384,7 @@ internal fun SearchScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .semantics {
-                                    contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                                    contentDescription = if (liked) appText(R.string.msg_remove_from_favorites) else appText(R.string.msg_add_to_favorites)
                                 }
                         ) {
                             Icon(
@@ -401,38 +404,38 @@ internal fun SearchScreen(
                                     onClick = { focus.clearFocus(); menuOpen = true },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.MoreVert, "Действия с треком", tint = sub)
+                                    Icon(Icons.Default.MoreVert, appText(R.string.msg_track_actions_52), tint = sub)
                                 }
                                 ActionSheet(expanded = menuOpen, startExpanded = true, onDismissRequest = { menuOpen = false }) {
-                                    TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
+                                    TrackActionItem(MusicSymbol.PLAY_NEXT, appText(R.string.msg_play_next),
                                         onClick = { menuOpen = false; onPlayNext(track) }
                                     )
-                                    TrackActionItem(MusicSymbol.APPEND, "Добавить в конец очереди",
+                                    TrackActionItem(MusicSymbol.APPEND, appText(R.string.msg_add_to_end_of_queue),
                                         onClick = { menuOpen = false; onAddToEnd(track) }
                                     )
-                                    TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
+                                    TrackActionItem(MusicSymbol.WAVE, appText(R.string.msg_track_radio),
                                         onClick = { menuOpen = false; onStartTrackWave(track) }
                                     )
-                                    TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
+                                    TrackActionItem(MusicSymbol.PLAYLIST, appText(R.string.msg_add_to_playlist),
                                         onClick = { menuOpen = false; onAddToPlaylist(track) }
                                     )
                                     if (track.artist.isNotBlank()) {
-                                        TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                        TrackActionItem(MusicSymbol.ARTIST, appText(R.string.msg_go_to_artist),
                                             onClick = { menuOpen = false; onOpenTrackArtist(track) }
                                         )
                                     }
                                     if (track.source.isOnlineService) {
-                                        TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                        TrackActionItem(MusicSymbol.ALBUM, appText(R.string.msg_open_album),
                                             onClick = { menuOpen = false; onOpenTrackAlbum(track) }
                                         )
-                                        TrackActionItem(if (isDl) MusicSymbol.DELETE else MusicSymbol.DOWNLOAD, if (isDl) "Удалить из загрузок" else "Скачать",
+                                        TrackActionItem(if (isDl) MusicSymbol.DELETE else MusicSymbol.DOWNLOAD, if (isDl) appText(R.string.msg_remove_download) else appText(R.string.msg_download),
                                             onClick = {
                                                 menuOpen = false
                                                 if (isDl) onRemoveDownload(track) else onDownloadTrack(track)
                                             }
                                         )
                                     }
-                                    TrackActionItem(MusicSymbol.SHARE, "Поделиться",
+                                    TrackActionItem(MusicSymbol.SHARE, appText(R.string.msg_share),
                                         onClick = { menuOpen = false; context.shareTrack(track) }
                                     )
                                 }
@@ -446,7 +449,7 @@ internal fun SearchScreen(
         // 2. ПЛЕЙЛИСТЫ
         if (showPlaylists && filtered.playlists.isNotEmpty()) {
             item(key = "sec-playlists") {
-                SectionHeader("Плейлисты", filtered.playlists.size)
+                SectionHeader(appText(R.string.msg_playlists), filtered.playlists.size)
             }
             itemsIndexed(filtered.playlists, key = { i, pl -> "pl:$i:${pl.key}" }) { _, pl ->
                 Row(
@@ -487,7 +490,7 @@ internal fun SearchScreen(
         // 3. АЛЬБОМЫ
         if (showAlbums && filtered.albums.isNotEmpty()) {
             item(key = "sec-albums") {
-                SectionHeader("Альбомы", filtered.albums.size)
+                SectionHeader(appText(R.string.msg_albums), filtered.albums.size)
             }
             itemsIndexed(filtered.albums, key = { i, alb -> "alb:$i:${alb.key}" }) { _, alb ->
                 Row(
@@ -528,7 +531,7 @@ internal fun SearchScreen(
         // 4. ИСПОЛНИТЕЛИ
         if (showArtists && filtered.artists.isNotEmpty()) {
             item(key = "sec-artists") {
-                SectionHeader("Исполнители", filtered.artists.size)
+                SectionHeader(appText(R.string.msg_artists), filtered.artists.size)
             }
             itemsIndexed(filtered.artists, key = { i, art -> "art:$i:${art.key}" }) { _, art ->
                 Row(

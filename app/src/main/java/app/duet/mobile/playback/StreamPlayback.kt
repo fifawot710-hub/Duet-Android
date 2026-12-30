@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
@@ -32,8 +35,16 @@ import app.duet.mobile.sources.Sources
 import app.duet.mobile.sources.yandex.YandexMusic
 import java.io.IOException
 
+private const val OCCURRENCE = "app.duet.mobile.QUEUE_OCCURRENCE"
+
+internal val MediaItem.queueOccurrence: Long?
+    get() = requestMetadata.extras?.takeIf { it.containsKey(OCCURRENCE) }?.getLong(OCCURRENCE)
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun QueueSource.asMediaItem(): MediaItem = MediaItem.Builder()
+    .setRequestMetadata(MediaItem.RequestMetadata.Builder().setExtras(android.os.Bundle().apply {
+        putLong(OCCURRENCE, occurrence ?: kotlin.random.Random.nextLong())
+    }).build())
     .setMediaId(key)
     .setUri(address)
     .setMimeType(when (format) {
@@ -81,14 +92,14 @@ internal fun audioSourcesWithCatalog(
     val catalog = StreamCatalog(deviceUri = { key ->
         val id = localId(key)
         if (id != null) {
-            LocalAudioManager.resolveLocalUriBlocking(id) ?: throw IOException("Локальный файл не найден")
+            LocalAudioManager.resolveLocalUriBlocking(id) ?: throw IOException(appText(R.string.msg_local_file_not_found))
         } else if (fullId(key) != null || vkId(key) != null) {
             val settings = AppSettingsStore.state.value
             val offline = offlineNow()
             val saved = if (settings.preferDownloadedAudio || offline || !NetworkMonitor.status.value.isOnline) {
                 DownloadManager.resolveOfflineUriBlocking(key)
             } else null
-            if (offline && saved == null) throw IOException("Трек не скачан для оффлайн-режима")
+            if (offline && saved == null) throw IOException(appText(R.string.msg_track_not_downloaded_for_offline_listening))
             saved
         } else null
     }, fallbackDeviceUri = { key ->
@@ -119,7 +130,7 @@ private fun resolveWithOptionalRescue(
     metadataLookup: (String) -> StreamTrackMeta?
 ): String {
     val settings = AppSettingsStore.state.value
-    if (offlineNow()) throw IOException("Включён оффлайн-режим")
+    if (offlineNow()) throw IOException(appText(R.string.msg_offline_mode_is_on))
     return try {
         Sources.resolveStream(service, nativeId)
     } catch (e: SessionExpiredError) {
@@ -170,10 +181,10 @@ internal fun Player.dropServices(disconnected: Set<Source>) {
 }
 
 fun playbackMessage(error: PlaybackException): String = when (error.errorCode) {
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Нет соединения с источником. Проверь интернет."
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Сервер не ответил вовремя. Повтори запуск."
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Сервер не отдал аудио. Повтори запуск."
-    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "Файл не найден. Выбери его заново."
-    PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "Нет доступа к файлу. Выбери его заново."
-    else -> "Не удалось воспроизвести трек (код ${error.errorCode})."
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> appText(R.string.msg_can_t_reach_the_source_check)
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> appText(R.string.msg_server_timed_out_try_again)
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> appText(R.string.msg_no_audio_received_try_again)
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> appText(R.string.msg_file_not_found_select_it_again)
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> appText(R.string.msg_file_access_denied_select_it_again)
+    else -> appText(R.string.msg_couldn_t_play_track_code, error.errorCode)
 }

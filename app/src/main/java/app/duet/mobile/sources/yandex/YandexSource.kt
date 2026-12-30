@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.yandex
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.GlobalSearchResult
 import app.duet.mobile.core.PlaylistItem
 import app.duet.mobile.core.Source
@@ -56,8 +59,9 @@ internal class YandexSource(
     override fun isConnected() = api != null && uid != null
 
     override suspend fun restore(): Account? {
-        val token = withContext(Dispatchers.IO) { secrets.read()?.single() } ?: return null
-        val hint = withContext(Dispatchers.IO) { hints.read() }
+        val session = withContext(Dispatchers.IO) { secrets.readSession() } ?: return null
+        val hint = session.owner
+        val token = session.values.single()
         if (hint != null) {
             api = YandexApi(token)
             uid = hint.accountId
@@ -65,13 +69,17 @@ internal class YandexSource(
             account = restored
             return restored
         }
+        if (app.duet.mobile.settings.AppSettingsStore.state.value.offlineMode) throw app.duet.mobile.sources.PendingIdentity()
         return try {
             adopt(token)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SessionExpiredError) {
+            throw e
+        } catch (e: app.duet.mobile.security.StorageFailure) {
+            throw e
         } catch (_: Exception) {
-            // An expired token or offline first launch is not a fatal startup error.
-            null
+            throw app.duet.mobile.sources.PendingIdentity()
         }
     }
 
@@ -79,7 +87,7 @@ internal class YandexSource(
         val currentApi = api ?: return false
         val status = withContext(Dispatchers.IO) { currentApi.accountStatus() }
         if (api !== currentApi) return false
-        withContext(Dispatchers.IO) { hints.write(AccountHint(status.uid, status.displayName)) }
+        if (uid != status.uid) throw SessionExpiredError(Source.YANDEX)
         val updated = Account(status.displayName, status.avatarUrl, LibraryOwner.from(id, status.uid), status.hasPlus)
         val changed = uid != status.uid || account != updated
         if (api !== currentApi) return false
@@ -102,9 +110,9 @@ internal class YandexSource(
     }
 
     override suspend fun connect(): Account {
-        val signedIn = Sources.signIn(Source.YANDEX) ?: throw IOException("Вход отменён")
-        val token = (signedIn as? SignedIn.Token)?.value ?: throw IOException("Вход отменён")
-        return adopt(token, persist = true)
+        val signedIn = Sources.signIn(Source.YANDEX) ?: throw IOException(appText(R.string.msg_sign_in_canceled))
+        val token = (signedIn as? SignedIn.Token)?.value ?: throw IOException(appText(R.string.msg_sign_in_canceled))
+        return adopt(token)
     }
 
     override suspend fun disconnect() {
@@ -288,11 +296,13 @@ internal class YandexSource(
     }
 
     /** Adopt a token: verify it and remember who it belongs to. */
-    private suspend fun adopt(token: String, persist: Boolean = false): Account {
+    private suspend fun adopt(token: String): Account {
         val created = YandexApi(token)
         val status = withContext(Dispatchers.IO) { created.accountStatus() }
-        if (persist) withContext(Dispatchers.IO) { secrets.write(listOf(token)) }
-        withContext(Dispatchers.IO) { hints.write(AccountHint(status.uid, status.displayName)) }
+        withContext(Dispatchers.IO) {
+            secrets.write(listOf(token), AccountHint(status.uid, status.displayName.ifBlank { status.uid }))
+            hints.clear()
+        }
         api = created
         uid = status.uid
         val adopted = Account(status.displayName, status.avatarUrl, LibraryOwner.from(id, status.uid), status.hasPlus)

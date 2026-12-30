@@ -1,6 +1,11 @@
 package app.duet.mobile
 
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import androidx.media3.common.MediaItem
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.media3.session.MediaController
@@ -9,11 +14,79 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.duet.mobile.playback.PlaybackCommands
 import app.duet.mobile.playback.Samples
 import app.duet.mobile.playback.launchQueue
+import app.duet.mobile.playback.asMediaItem
+import app.duet.mobile.queue.QueueSource
+import app.duet.mobile.queue.AudioFormat
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
 class ShuffleLaunchTest {
+    private fun silentItem(context: Context): MediaItem {
+        // The service can reapply its own volume settings on a transition.
+        // Use actual PCM silence rather than relying on a temporary volume change.
+        val silent = java.io.File(context.cacheDir, "shuffle-silence.wav")
+        val data = java.nio.ByteBuffer.allocate(44 + 480000).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        data.put("RIFF".toByteArray()).putInt(data.capacity()-8).put("WAVEfmt ".toByteArray())
+        data.putInt(16).putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
+        data.put("data".toByteArray()).putInt(data.capacity()-44)
+        silent.writeBytes(data.array())
+        return Samples.item(android.net.Uri.fromFile(silent),0,"Lab","Lab")
+    }
+
+    @Test fun transientFocusLossPausesBothPlaybackAndIntent() {
+        val lab = InstrumentationRegistry.getInstrumentation()
+        val context = lab.targetContext
+        org.junit.Assume.assumeTrue(context.packageName == "app.duet.mobile.shufflelab")
+        val activity = lab.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val player = MediaController.Builder(context, token).setApplicationLooper(context.mainLooper)
+            .buildAsync().get(15, TimeUnit.SECONDS)
+        fun main(block: () -> Unit) = lab.runOnMainSync(block)
+        fun waitFor(label: String, condition: () -> Boolean) {
+            val until = SystemClock.elapsedRealtime() + 12000
+            do {
+                var ready = false
+                main { ready = condition() }
+                if (ready) return
+                SystemClock.sleep(100)
+            } while (SystemClock.elapsedRealtime() < until)
+            fail(label)
+        }
+        try {
+            val sound = silentItem(context)
+            val manager = context.getSystemService(AudioManager::class.java)
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setOnAudioFocusChangeListener { }.build()
+            main { player.launchQueue(listOf(sound), 0, false) }
+            waitFor("Start playback") { player.isPlaying && player.currentPosition > 300L }
+            assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(request))
+            var paused = 0L
+            try {
+                waitFor("Commit pause") { !player.isPlaying && !player.playWhenReady }
+                main { paused = player.currentPosition }
+                SystemClock.sleep(1000)
+                main { assertTrue(kotlin.math.abs(player.currentPosition - paused) < 100) }
+            } finally {
+                manager.abandonAudioFocusRequest(request)
+            }
+            SystemClock.sleep(400)
+            main {
+                assertFalse(player.playWhenReady)
+                player.play()
+            }
+            waitFor("Resume from paused position") { player.isPlaying && player.currentPosition > paused + 250 }
+        } finally {
+            main {
+                player.stop()
+                player.clearMediaItems()
+                player.release()
+                activity.finish()
+            }
+        }
+    }
+
     @Test fun replaceFromLibraryAndToggle() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -23,15 +96,7 @@ class ShuffleLaunchTest {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val player = MediaController.Builder(context,token).setApplicationLooper(context.mainLooper)
             .buildAsync().get(15, TimeUnit.SECONDS)
-        // The service can reapply its own volume settings on a transition.
-        // Use actual PCM silence rather than relying on a temporary volume change.
-        val silent = java.io.File(context.cacheDir, "shuffle-silence.wav")
-        val data = java.nio.ByteBuffer.allocate(44 + 480000).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        data.put("RIFF".toByteArray()).putInt(data.capacity()-8).put("WAVEfmt ".toByteArray())
-        data.putInt(16).putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
-        data.put("data".toByteArray()).putInt(data.capacity()-44)
-        silent.writeBytes(data.array())
-        val sound = Samples.item(android.net.Uri.fromFile(silent),0,"Lab","Lab")
+        val sound = silentItem(context)
         val source = List(3322) { sound.buildUpon().setMediaId("local/test$it").build() }
         val ids = source.map { it.mediaId }
         fun toggle() = main { player.sendCustomCommand(PlaybackCommands.TOGGLE_SHUFFLE,Bundle.EMPTY) }
@@ -93,6 +158,21 @@ class ShuffleLaunchTest {
             verify("rapid",ids,false,ids[150])
             main { player.launchQueue(smaller,0,true); player.launchQueue(source,0,true) }
             verify("rapid shuffle",ids,true)
+            val repeated = listOf("b", "a", "a", "c").mapIndexed { i, key ->
+                QueueSource("local/$key", "Row $i", "Lab", AudioFormat.AUTO).asMediaItem()
+                    .buildUpon().setUri(requireNotNull(sound.localConfiguration).uri).build()
+            }
+            val repeatedIds = repeated.map { it.mediaId }
+            main { player.launchQueue(repeated, 2, false) }
+            verify("repeat start", repeatedIds, false, "local/a")
+            toggle()
+            verify("repeat on", repeatedIds, true, "local/a")
+            toggle()
+            verify("repeat off", repeatedIds, false, "local/a")
+            main {
+                assertEquals(2, player.currentMediaItemIndex)
+                assertEquals("Row 2", player.currentMediaItem?.mediaMetadata?.title)
+            }
             main { player.launchQueue(source.take(1),0,true) }
             verify("single",ids.take(1),false,ids.first())
         } finally {

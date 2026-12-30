@@ -11,6 +11,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LibraryDatabaseTest {
+    @Test fun playlistEditsUseKeysAndNeverReportMissingRowsAsRemoved() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(app, LibraryDatabase::class.java).build()
+        try {
+            val dao = db.duetPlaylists()
+            val rows = listOf("a", "b", "c").mapIndexed { index, id ->
+                DuetPlaylistTrackRow("p", "LOCAL:$id", index, "LOCAL", id, "Test", "A", 45000L)
+            }
+            dao.createWithTracks(DuetPlaylistRow("p", "List", 1, 1), rows)
+            repeat(2) { dao.moveTrack("p", "LOCAL:c", -1, 2L) }
+            assertEquals(listOf("c", "a", "b"), dao.getTracks("p").map { it.trackId })
+            assertTrue(runCatching { dao.moveTrack("p", "LOCAL:c", -1, 3L) }.isFailure)
+            dao.removeTrackAndReindex("p", "LOCAL:a", 4L)
+            assertTrue(runCatching { dao.removeTrackAndReindex("p", "LOCAL:a", 5L) }.isFailure)
+            assertEquals(listOf("c", "b"), dao.getTracks("p").map { it.trackId })
+            assertEquals(listOf(0, 1), dao.getTracks("p").map { it.position })
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun rollbackOnPlaylistFailureAndFolderReattach() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(app, LibraryDatabase::class.java).build()
@@ -47,7 +68,7 @@ class LibraryDatabaseTest {
         val name = "test-library-${UUID.randomUUID()}.db"
         fun phase(run: LibraryScenarios.() -> Unit) {
             val db = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
             try { LibraryScenarios(db.library()).run() } finally { db.close() }
         }
@@ -86,7 +107,7 @@ class LibraryDatabaseTest {
 
             // Open with Room v6 + MIGRATION_1_2..5_6 and verify v1 library survived and all v6 tables work.
             val db1 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
             try {
                 assertEquals(
@@ -155,7 +176,7 @@ class LibraryDatabaseTest {
 
             // Reopen after simulated restart and verify full 3000-item snapshot, position 1:43, covers, repeat, shuffle, and v6 tables.
             val db2 = Room.databaseBuilder(app, LibraryDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
             try {
                 assertEquals(1, db2.downloads().getAll().size)

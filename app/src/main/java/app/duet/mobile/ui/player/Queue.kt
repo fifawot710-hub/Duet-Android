@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -220,13 +223,13 @@ internal fun QueuePanel(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Вернуться к плееру",
+                        contentDescription = appText(R.string.msg_back_to_player),
                         tint = ink
                     )
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     Text(
-                        text = "Очередь",
+                        text = appText(R.string.msg_queue_251),
                         color = ink,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -234,7 +237,7 @@ internal fun QueuePanel(
                     )
                     if (entries.isNotEmpty() && visualActiveIndex in entries.indices) {
                         Text(
-                            text = "${visualActiveIndex + 1} из ${entries.size}",
+                            text = appText(R.string.msg_queue_position, visualActiveIndex + 1, entries.size),
                             color = sub,
                             fontSize = 12.sp,
                             maxLines = 1
@@ -254,17 +257,17 @@ internal fun QueuePanel(
                         border = BorderStroke(1.dp, sub.copy(alpha = 0.35f)),
                         modifier = Modifier.heightIn(min = 40.dp)
                     ) {
-                        Text("К текущему", fontSize = 13.sp, color = ink)
+                        Text(appText(R.string.msg_current_track), fontSize = 13.sp, color = ink)
                     }
                 }
                 IconButton(
                     onClick = { togglePlayPause(player) },
                     modifier = Modifier
                         .size(48.dp)
-                        .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" }
+                        .semantics { contentDescription = if (state.showPause) appText(R.string.msg_pause) else appText(R.string.msg_play_135) }
                 ) {
                     Icon(
-                        imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
+                        imageVector = if (state.showPause) PlayerIcons.Pause else Icons.Default.PlayArrow,
                         contentDescription = null,
                         tint = sky,
                         modifier = Modifier.size(26.dp)
@@ -289,7 +292,7 @@ internal fun QueuePanel(
                     ) {
                         Icon(PlayerIcons.PlaylistAdd, null, tint = mint, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Сохранить как плейлист", color = mint, fontSize = 12.sp, maxLines = 1)
+                        Text(appText(R.string.msg_save_as_playlist), color = mint, fontSize = 12.sp, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { confirmClearOpen = true },
@@ -297,14 +300,14 @@ internal fun QueuePanel(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         border = BorderStroke(1.dp, sub.copy(alpha = 0.3f))
                     ) {
-                        Text("Очистить", color = sub, fontSize = 12.sp, maxLines = 1)
+                        Text(appText(R.string.msg_clear), color = sub, fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
 
             if (entries.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Очередь пуста", color = sub, fontSize = 15.sp)
+                    Text(appText(R.string.msg_queue_is_empty), color = sub, fontSize = 15.sp)
                 }
             } else {
                 LazyColumn(
@@ -327,7 +330,7 @@ internal fun QueuePanel(
                             label = "queueDragElevation"
                         )
                         val service = itemService(item.mediaId)
-                        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Без названия" }
+                        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { appText(R.string.msg_untitled) }
                         val artist = item.mediaMetadata.artist?.toString().orEmpty()
                         val rowShape = RoundedCornerShape(14.dp)
 
@@ -389,8 +392,8 @@ internal fun QueuePanel(
                                 )
                                 val subLine = when {
                                     isCurrent && artist.isNotEmpty() ->
-                                        (if (state.playing) "Играет" else "На паузе") + " · " + artist
-                                    isCurrent -> if (state.playing) "Играет" else "На паузе"
+                                        (if (state.playing) appText(R.string.msg_playing) else appText(R.string.msg_paused)) + " · " + artist
+                                    isCurrent -> if (state.playing) appText(R.string.msg_playing) else appText(R.string.msg_paused)
                                     else -> artist
                                 }
                                 if (subLine.isNotEmpty()) {
@@ -449,7 +452,7 @@ internal fun QueuePanel(
                                                 }
                                             }
                                         }
-                                        .semantics { contentDescription = "Перетащить трек" },
+                                        .semantics { contentDescription = appText(R.string.msg_drag_track) },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -467,25 +470,25 @@ internal fun QueuePanel(
                                         enabled = draggingUid == -1L,
                                         modifier = Modifier.size(48.dp)
                                     ) {
-                                        Icon(Icons.Default.MoreVert, "Действия с очередью", tint = sub)
+                                        Icon(Icons.Default.MoreVert, appText(R.string.msg_queue_actions), tint = sub)
                                     }
                                     ActionSheet(expanded = rowMenuOpen, startExpanded = true, onDismissRequest = { rowMenuOpen = false }) {
                                         val rowTrack = state.toTrack(item)
                                         if (rowTrack != null) {
-                                            TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
+                                            TrackActionItem(MusicSymbol.WAVE, appText(R.string.msg_track_radio),
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     onStartTrackWave(rowTrack)
                                                 }
                                             )
-                                            TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
+                                            TrackActionItem(MusicSymbol.PLAYLIST, appText(R.string.msg_add_to_playlist),
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     onAddToPlaylist(rowTrack)
                                                 }
                                             )
                                             if (rowTrack.artist.isNotBlank()) {
-                                                TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                                TrackActionItem(MusicSymbol.ARTIST, appText(R.string.msg_go_to_artist),
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onOpenArtist(rowTrack)
@@ -493,20 +496,20 @@ internal fun QueuePanel(
                                                 )
                                             }
                                             if (rowTrack.source.isOnlineService) {
-                                                TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                                TrackActionItem(MusicSymbol.ALBUM, appText(R.string.msg_open_album),
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onOpenAlbum(rowTrack)
                                                     }
                                                 )
-                                                TrackActionItem(MusicSymbol.DOWNLOAD, "Скачать",
+                                                TrackActionItem(MusicSymbol.DOWNLOAD, appText(R.string.msg_download),
                                                     onClick = {
                                                         rowMenuOpen = false
                                                         onDownloadTrack(rowTrack)
                                                     }
                                                 )
                                             }
-                                            TrackActionItem(MusicSymbol.SHARE, "Поделиться",
+                                            TrackActionItem(MusicSymbol.SHARE, appText(R.string.msg_share),
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     context.shareTrack(rowTrack)
@@ -514,7 +517,7 @@ internal fun QueuePanel(
                                             )
                                         }
                                         if (i != state.index && i != state.index + 1) {
-                                            TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
+                                            TrackActionItem(MusicSymbol.PLAY_NEXT, appText(R.string.msg_play_next),
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     val target = if (i < state.index) state.index
@@ -524,16 +527,16 @@ internal fun QueuePanel(
                                             )
                                         }
                                         if (i > 0) {
-                                            TrackActionItem(MusicSymbol.UP, "Поднять выше",
+                                            TrackActionItem(MusicSymbol.UP, appText(R.string.msg_move_up),
                                                 onClick = { rowMenuOpen = false; player.moveMediaItem(i, i - 1) }
                                             )
                                         }
                                         if (i < entries.lastIndex) {
-                                            TrackActionItem(MusicSymbol.DOWN, "Опустить ниже",
+                                            TrackActionItem(MusicSymbol.DOWN, appText(R.string.msg_move_down),
                                                 onClick = { rowMenuOpen = false; player.moveMediaItem(i, i + 1) }
                                             )
                                         }
-                                        TrackActionItem(MusicSymbol.REMOVE, "Убрать из очереди",
+                                        TrackActionItem(MusicSymbol.REMOVE, appText(R.string.msg_remove_from_queue),
                                             onClick = { rowMenuOpen = false; player.removeMediaItem(i) }
                                         )
                                     }
@@ -558,15 +561,15 @@ internal fun QueuePanel(
 
         AlertDialog(
             onDismissRequest = { saveDialogOpen = false },
-            title = { Text("Сохранить очередь как плейлист") },
+            title = { Text(appText(R.string.msg_save_queue_as_playlist)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = draftName,
                         onValueChange = { draftName = it },
                         singleLine = true,
-                        label = { Text("Название плейлиста") },
-                        placeholder = { Text("Например: Вечерний микс") },
+                        label = { Text(appText(R.string.msg_playlist_name)) },
+                        placeholder = { Text(appText(R.string.msg_for_example_evening_mix)) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (activeStart > 0 && fromCurrentTracks.size < allTracks.size) {
@@ -574,17 +577,17 @@ internal fun QueuePanel(
                             FilterChip(
                                 selected = !onlyFromCurrent,
                                 onClick = { onlyFromCurrent = false },
-                                label = { Text("Вся (${allTracks.size})", fontSize = 12.sp) }
+                                label = { Text(appText(R.string.msg_all_260, allTracks.size), fontSize = 12.sp) }
                             )
                             FilterChip(
                                 selected = onlyFromCurrent,
                                 onClick = { onlyFromCurrent = true },
-                                label = { Text("С текущего (${fromCurrentTracks.size})", fontSize = 12.sp) }
+                                label = { Text(appText(R.string.msg_from_here, fromCurrentTracks.size), fontSize = 12.sp) }
                             )
                         }
                     } else {
                         Text(
-                            text = "Будет сохранено: ${trackCountLabel(allTracks.size)}",
+                            text = appText(R.string.msg_to_save, trackCountLabel(allTracks.size)),
                             color = sub,
                             fontSize = 12.sp
                         )
@@ -596,17 +599,17 @@ internal fun QueuePanel(
                     onClick = {
                         val chosen = if (onlyFromCurrent) fromCurrentTracks else allTracks
                         if (chosen.isNotEmpty()) {
-                            onSaveQueueAsPlaylist(draftName.trim().ifEmpty { "Очередь" }, chosen)
+                            onSaveQueueAsPlaylist(draftName.trim().ifEmpty { appText(R.string.msg_queue_251) }, chosen)
                         }
                         saveDialogOpen = false
                     },
                     enabled = allTracks.isNotEmpty()
                 ) {
-                    Text("Сохранить", color = mint, fontWeight = FontWeight.SemiBold)
+                    Text(appText(R.string.msg_save), color = mint, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { saveDialogOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { saveDialogOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -614,10 +617,10 @@ internal fun QueuePanel(
     if (confirmClearOpen) {
         AlertDialog(
             onDismissRequest = { confirmClearOpen = false },
-            title = { Text("Очистить текущую очередь?") },
+            title = { Text(appText(R.string.msg_clear_the_current_queue)) },
             text = {
                 Text(
-                    "Очередь очистится, и вы сможете собрать новую с нуля через «Играть следующим» или «В конец очереди»."
+                    appText(R.string.msg_this_clears_the_queue_use_play)
                 )
             },
             confirmButton = {
@@ -627,11 +630,11 @@ internal fun QueuePanel(
                         onClearQueue()
                     }
                 ) {
-                    Text("Очистить", color = alertInk)
+                    Text(appText(R.string.msg_clear), color = alertInk)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmClearOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }

@@ -1,14 +1,20 @@
 package app.duet.mobile.core
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.playback.trackMatchKey
 import kotlin.math.abs
 
-internal enum class LibrarySort(val label: String, val shortLabel: String) {
-    ADDED_DESC("Сначала новые", "Новые"),
-    ADDED_ASC("Сначала старые", "Старые"),
-    TITLE_ASC("По названию (А–Я)", "Название"),
-    ARTIST_ASC("По исполнителю (А–Я)", "Исполнитель"),
-    DOWNLOADED_FIRST("Сначала скачанные", "Скачанные");
+internal enum class LibrarySort(private val labelId: Int, private val shortLabelId: Int) {
+    ADDED_DESC(R.string.msg_newest_first, R.string.msg_newest),
+    ADDED_ASC(R.string.msg_oldest_first, R.string.msg_oldest),
+    TITLE_ASC(R.string.msg_title_a_z, R.string.msg_title),
+    ARTIST_ASC(R.string.msg_artist_a_z, R.string.msg_artist),
+    DOWNLOADED_FIRST(R.string.msg_downloaded_first, R.string.msg_downloaded_656);
+
+    val label: String get() = appText(labelId)
+    val shortLabel: String get() = appText(shortLabelId)
 
     companion object {
         fun fromName(raw: String?): LibrarySort =
@@ -16,9 +22,11 @@ internal enum class LibrarySort(val label: String, val shortLabel: String) {
     }
 }
 
-internal enum class DuplicatePriority(val label: String) {
-    YANDEX_FIRST("Приоритет Яндекса"),
-    VK_FIRST("Приоритет VK");
+internal enum class DuplicatePriority(private val labelId: Int) {
+    YANDEX_FIRST(R.string.msg_prefer_yandex),
+    VK_FIRST(R.string.msg_prefer_vk);
+
+    val label: String get() = appText(labelId)
 
     companion object {
         fun fromName(raw: String?): DuplicatePriority =

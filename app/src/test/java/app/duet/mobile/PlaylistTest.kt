@@ -11,7 +11,7 @@ import app.duet.mobile.queue.previewSource
 import org.junit.Assert.*
 import org.junit.Test
 
-class PlaylistTest {
+class PlaylistTest : app.duet.mobile.LocalizedTest() {
     private val y = Track(Source.YANDEX, "12", "Тёплый дождь", "Север", 48_000)
     private val v = Track(Source.VK, "-77_1", y.title, y.artist, 36_000)
     private val c = Track(Source.YANDEX, "13", "Другое", "Исполнитель", 90_000)

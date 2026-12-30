@@ -1,5 +1,11 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 import app.duet.mobile.database.PlayHistoryRow
@@ -152,7 +158,7 @@ internal class HistoryTracker(
                 mediaKey = mediaId,
                 service = service,
                 trackId = nativeId,
-                title = title.ifBlank { "Без названия" },
+                title = title.ifBlank { appText(R.string.msg_untitled) },
                 artist = artist,
                 durationMs = durationMs.coerceAtLeast(0L),
                 coverUrl = coverUrl,
@@ -163,9 +169,8 @@ internal class HistoryTracker(
     }
 }
 
-internal enum class HistoryPeriod(val label: String, val windowMs: Long?) {
-    MONTH("30 дней", 30L * 24L * 60L * 60L * 1000L),
-    ALL("Всё время", null)
+internal enum class HistoryPeriod(val calendarDays: Long?) {
+    WEEK(7), MONTH(30), ALL(null)
 }
 
 internal data class TopTrackStat(
@@ -183,19 +188,21 @@ internal data class TopArtistStat(
 internal data class HistoryStats(
     val totalPlays: Int = 0,
     val totalMinutes: Int = 0,
+    val totalMs: Long = 0,
+    val distinctTracks: Int = 0,
+    val distinctArtists: Int = 0,
+    val activeDays: Int = 0,
+    val bestDate: LocalDate? = null,
+    val bestDayMs: Long = 0,
+    val wavePlays: Int = 0,
+    val sourceMs: Map<String, Long> = emptyMap(),
     val yandexPlays: Int = 0,
     val vkPlays: Int = 0,
     val localPlays: Int = 0,
     val rescuedCount: Int = 0,
     val topTracks: List<TopTrackStat> = emptyList(),
     val topArtists: List<TopArtistStat> = emptyList()
-) {
-    val yandexShare: Float
-        get() {
-            val online = yandexPlays + vkPlays
-            return if (online <= 0) 0.5f else yandexPlays.toFloat() / online.toFloat()
-        }
-}
+)
 
 internal fun PlayHistoryRow.toTrackOrNull(): Track? {
     val src = runCatching { Source.valueOf(service) }.getOrNull() ?: return null
@@ -214,10 +221,15 @@ internal fun PlayHistoryRow.toTrackOrNull(): Track? {
 internal fun computeHistoryStats(
     rows: List<PlayHistoryRow>,
     period: HistoryPeriod,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault()
 ): HistoryStats {
-    val cutoff = period.windowMs?.let { nowMs - it }
-    val filtered = if (cutoff != null) rows.filter { it.playedAtMs >= cutoff } else rows
+    // Include today and the previous N-1 dates, not N*24 hours spanning N+1 dates.
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val cutoff = period.calendarDays?.let {
+        today.minusDays(it - 1).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+    val filtered = if (cutoff != null) rows.filter { it.playedAtMs in cutoff..nowMs } else rows
     if (filtered.isEmpty()) return HistoryStats()
 
     var totalMs = 0L
@@ -225,6 +237,9 @@ internal fun computeHistoryStats(
     var vkPlays = 0
     var localPlays = 0
     var rescued = 0
+    var wavePlays = 0
+    val byDay = mutableMapOf<LocalDate, Long>()
+    val byService = mutableMapOf<String, Long>()
 
     class TrackAcc(var latest: PlayHistoryRow, var plays: Int = 0, var ms: Long = 0L)
     class ArtistAcc(var displayName: String, var plays: Int = 0, var ms: Long = 0L)
@@ -233,7 +248,12 @@ internal fun computeHistoryStats(
     val byArtist = LinkedHashMap<String, ArtistAcc>()
 
     for (row in filtered) {
-        totalMs += row.listenedMs.coerceAtLeast(0L)
+        val ms = row.listenedMs.coerceAtLeast(0L)
+        totalMs += ms
+        val day = Instant.ofEpochMilli(row.playedAtMs).atZone(zone).toLocalDate()
+        byDay[day] = (byDay[day] ?: 0L) + ms
+        byService[row.service] = (byService[row.service] ?: 0L) + ms
+        if (row.origin == "WAVE" || row.origin == "TRACK_WAVE") wavePlays++
         when (row.service) {
             Source.YANDEX.name -> yaPlays++
             Source.VK.name -> vkPlays++
@@ -244,7 +264,7 @@ internal fun computeHistoryStats(
         val tKey = trackMatchKey(row.artist, row.title).ifEmpty { row.mediaKey }
         val tAcc = byTrack.getOrPut(tKey) { TrackAcc(row) }
         tAcc.plays++
-        tAcc.ms += row.listenedMs.coerceAtLeast(0L)
+        tAcc.ms += ms
         if (row.playedAtMs >= tAcc.latest.playedAtMs) tAcc.latest = row
 
         val primaryArtist = row.artist.split(',', ';').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
@@ -252,24 +272,34 @@ internal fun computeHistoryStats(
             val aKey = primaryArtist.lowercase().replace('ё', 'е')
             val aAcc = byArtist.getOrPut(aKey) { ArtistAcc(primaryArtist) }
             aAcc.plays++
-            aAcc.ms += row.listenedMs.coerceAtLeast(0L)
+            aAcc.ms += ms
         }
     }
 
     val topTracks = byTrack.values
         .sortedWith(compareByDescending<TrackAcc> { it.plays }.thenByDescending { it.ms })
+        .asSequence()
         .mapNotNull { acc ->
             val track = acc.latest.toTrackOrNull() ?: return@mapNotNull null
             TopTrackStat(track = track, plays = acc.plays, minutes = (acc.ms / 60_000L).toInt())
         }
-        .take(5)
+        .take(5).toList()
 
     val topArtists = byArtist.values
         .sortedWith(compareByDescending<ArtistAcc> { it.plays }.thenByDescending { it.ms })
         .take(5)
         .map { TopArtistStat(name = it.displayName, plays = it.plays, minutes = (it.ms / 60_000L).toInt()) }
 
+    val best = byDay.entries.maxWithOrNull(compareBy({ it.value }, { it.key }))
     return HistoryStats(
+        totalMs = totalMs,
+        distinctTracks = byTrack.size,
+        distinctArtists = byArtist.size,
+        activeDays = byDay.size,
+        bestDate = best?.key,
+        bestDayMs = best?.value ?: 0L,
+        wavePlays = wavePlays,
+        sourceMs = byService,
         totalPlays = filtered.size,
         totalMinutes = (totalMs / 60_000L).toInt(),
         yandexPlays = yaPlays,

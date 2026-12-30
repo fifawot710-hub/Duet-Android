@@ -41,7 +41,10 @@ internal interface LibraryStore {
 internal class FetchedLibrary(val tracks: List<Track>, val complete: Boolean = true)
 
 internal enum class LibraryIssue { NETWORK, INCOMPLETE, MASS_DROP, STORAGE, NO_OWNER, AUTH_EXPIRED }
-internal data class LibraryPart(val tracks: List<Track>, val issue: LibraryIssue? = null)
+internal data class DropProposal(val owner: LibraryOwner, val before: List<String>, val after: List<String>)
+internal data class LibraryPart(
+    val tracks: List<Track>, val issue: LibraryIssue? = null, val proposal: DropProposal? = null
+)
 
 /** Fetch on the source's dispatcher, store on IO, deliver on the caller's dispatcher.
  * A late response can only target the owner captured before the first suspension. */
@@ -52,13 +55,14 @@ internal class LibraryRepository(private val store: LibraryStore) {
         previous: List<Track>?,
         fetch: suspend () -> FetchedLibrary,
         show: (LibraryPart) -> Unit
-    ) = refresh(service, owner, previous, allowMassDrop = false, fetch = { _ -> fetch() }, show = show)
+    ) = refresh(service, owner, previous, approved = null, fetch = { _ -> fetch() }, show = show)
 
     suspend fun refresh(
         service: Source,
         owner: LibraryOwner?,
         previous: List<Track>?,
-        allowMassDrop: Boolean,
+        approved: DropProposal?,
+        cacheOnly: Boolean = false,
         fetch: suspend (known: List<Track>) -> FetchedLibrary,
         show: (LibraryPart) -> Unit
     ) {
@@ -73,8 +77,15 @@ internal class LibraryRepository(private val store: LibraryStore) {
             null
         }
         currentCoroutineContext().ensureActive()
-        val cached = previous ?: persisted
+        // A temporary in-memory result from a failed read must not become the
+        // baseline for truncating a larger saved library when storage recovers.
+        val cached = when {
+            previous == null -> persisted
+            persisted != null && persisted.size > previous.size -> persisted
+            else -> previous
+        }
         if (cached != null) show(LibraryPart(cached))
+        if (cacheOnly) return
 
         val result = try {
             val response = fetch(cached.orEmpty())
@@ -96,10 +107,14 @@ internal class LibraryRepository(private val store: LibraryStore) {
         }
 
         val previousCount = cached?.size ?: 0
+        val proposal = if (owner != null && isSuspiciousDrop(previousCount, result.tracks.size))
+            DropProposal(owner, cached.orEmpty().map { it.id }, result.tracks.map { it.id })
+        else null
         val part = when {
             !result.complete -> LibraryPart(cached ?: result.tracks, LibraryIssue.INCOMPLETE)
-            !allowMassDrop && isSuspiciousDrop(previousCount, result.tracks.size) ->
-                LibraryPart(cached.orEmpty(), LibraryIssue.MASS_DROP)
+            readFailed -> LibraryPart(cached ?: result.tracks, LibraryIssue.STORAGE)
+            proposal != null && proposal != approved ->
+                LibraryPart(cached.orEmpty(), LibraryIssue.MASS_DROP, proposal)
             owner == null -> LibraryPart(result.tracks, LibraryIssue.NO_OWNER)
             else -> try {
                 if (persisted != result.tracks) withContext(Dispatchers.IO) {

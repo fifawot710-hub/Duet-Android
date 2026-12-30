@@ -218,7 +218,7 @@ internal class QueueStateController(
                 repeatMode = player.repeatMode(), updatedAtMs = nowMs(), shuffleEnabled = shuffleEnabled,
                 originalItems = if (shuffleEnabled) full.items else emptyList()
             )
-            trackedKeys = content.items.map { it.key }
+            trackedKeys = content.items.map { it.identity }
             val next = QueueCheckpoint(snapshot, saved = false)
             checkpoint = next
             enqueueIo { next.write(store, snapshot, force = true) }
@@ -327,7 +327,7 @@ internal class QueueStateController(
                 if (restoreState == RestoreState.PENDING || restoreState == RestoreState.LOADING) {
                     restoreState = RestoreState.CANCELLED
                 }
-                val keys = content.items.map { it.key }
+                val keys = content.items.map { it.identity }
                 if (!replacing && keys == trackedKeys && checkpoint != null) {
                     persistPosition(force = false)
                     return
@@ -405,7 +405,7 @@ internal class QueueStateController(
             restoringNow = false
         }
         restoreState = RestoreState.DONE
-        trackedKeys = restored.items.map { it.key }
+        trackedKeys = restored.items.map { it.identity }
         shuffleEnabled = restored.shuffleEnabled
         originalBeforeShuffle = if (restored.shuffleEnabled) restored.originalItems else emptyList()
         onShuffleChanged(shuffleEnabled)
@@ -429,7 +429,7 @@ internal class QueueStateController(
     private fun reconcilePartial(removed: Set<Source>): Boolean {
         val writer = checkpoint ?: return false
         val content = player.readContent() as? QueueContent.Persistable ?: return false
-        if (content.items.map { it.key } != trackedKeys) return false
+        if (content.items.map { it.identity } != trackedKeys) return false
         val live = player.currentIndex()
         if (live !in content.items.indices) return false
         val index = visibleIndices?.get(live) ?: live
@@ -451,7 +451,7 @@ internal class QueueStateController(
             userModified = false
             return true
         }
-        val keys = visible.items.map { it.key }
+        val keys = visible.items.map { it.identity }
         if (keys == trackedKeys && revoked.isEmpty()) return true
         if (keys != trackedKeys) {
             restoringNow = true
@@ -496,7 +496,7 @@ internal class QueueStateController(
             shuffleEnabled = shuffleEnabled,
             originalItems = if (shuffleEnabled) originalBeforeShuffle else emptyList()
         )
-        trackedKeys = items.map { it.key }
+        trackedKeys = items.map { it.identity }
         val writer = QueueCheckpoint(snapshot, saved = false)
         checkpoint = writer
         enqueueIo { writer.write(store, snapshot, force = true) }

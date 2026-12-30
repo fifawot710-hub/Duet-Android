@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.vk
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.encodeForm
 import app.duet.mobile.core.http
@@ -92,7 +95,7 @@ internal class VkClient(
         val updated = token.first
         if (updated.isEmpty()) {
             if (lastRefreshExpired) throw SessionExpiredError(Source.VK)
-            throw IOException(lastRefreshError ?: "VK: не удалось получить веб-токен")
+            throw IOException(lastRefreshError ?: appText(R.string.msg_vk_couldn_t_get_web_token))
         }
         updated to true
     }
@@ -116,7 +119,7 @@ internal class VkClient(
             )
             if (status == 401 || status == 403) {
                 lastRefreshExpired = true
-                lastRefreshError = "VK: сессия истекла"
+                lastRefreshError = appText(R.string.msg_vk_session_expired)
                 return
             }
             if (status !in 200..299) {
@@ -125,21 +128,21 @@ internal class VkClient(
             }
             when (val reply = parseToken(text)) {
                 is TokenReply.Granted -> {
-                    if (reply.accessToken.isEmpty()) throw IOException("VK не вернул access_token")
+                    if (reply.accessToken.isEmpty()) throw IOException(appText(R.string.msg_vk_didn_t_return_an_access))
                     token = reply.accessToken to reply.expires
                     lastRefreshError = null
                     lastRefreshExpired = false
                 }
                 is TokenReply.Rejected -> {
                     lastRefreshExpired = reply.expired
-                    lastRefreshError = "VK не выдал токен: ${reply.info.ifEmpty { "ошибка сессии" }}"
+                    lastRefreshError = appText(R.string.msg_vk_didn_t_issue_a_token, reply.info.ifEmpty { appText(R.string.msg_session_error) })
                 }
             }
         } catch (e: java.util.concurrent.CancellationException) {
             throw e
         } catch (e: Exception) {
             lastRefreshExpired = false
-            lastRefreshError = "VK: ошибка обновления сессии"
+            lastRefreshError = appText(R.string.msg_vk_couldn_t_refresh_session)
         }
     }
 

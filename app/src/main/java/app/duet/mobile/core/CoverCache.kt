@@ -58,8 +58,13 @@ internal object CoverCache {
         memory.evictAll()
         val dir = File(context.applicationContext.cacheDir, "covers")
         synchronized(diskLock) {
-            dir.listFiles()?.forEach { runCatching { it.delete() } }
+            val cleared = runCatching {
+                if (dir.exists()) checkNotNull(dir.listFiles()).forEach {
+                    java.nio.file.Files.deleteIfExists(it.toPath())
+                }
+            }.isSuccess
             diskRevision.value++
+            cleared
         }
     }
 
@@ -117,6 +122,8 @@ internal object CoverCache {
                         memory.put(clean, bmp)
                         return@withContext bmp
                     }
+                    if (!app.duet.mobile.settings.AppSettingsStore.loaded.value ||
+                        app.duet.mobile.settings.AppSettingsStore.state.value.offlineMode) return@withContext null
                     val bytes = download(clean) ?: return@withContext null
                     val bmp = decodeBounded(bytes) ?: return@withContext null
                     memory.put(clean, bmp)

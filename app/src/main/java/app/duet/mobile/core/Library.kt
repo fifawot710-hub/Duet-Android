@@ -1,11 +1,16 @@
 package app.duet.mobile.core
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import java.net.URI
 
-enum class Source(val label: String, val home: String, private vararg val sites: String) {
-    YANDEX("Яндекс", "https://music.yandex.ru/collection", "yandex.ru", "yandex.com", "ya.ru"),
-    VK("VK", "https://vk.ru/audio", "vk.com", "vk.ru"),
-    LOCAL("Файл", "");
+enum class Source(private val labelId: Int, val home: String, private vararg val sites: String) {
+    YANDEX(R.string.msg_yandex, "https://music.yandex.ru/collection", "yandex.ru", "yandex.com", "ya.ru"),
+    VK(R.string.msg_vk, "https://vk.ru/audio", "vk.com", "vk.ru"),
+    LOCAL(R.string.msg_file, "");
+
+    val label: String get() = appText(labelId)
 
     val isOnlineService: Boolean get() = this != LOCAL
 

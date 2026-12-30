@@ -1,5 +1,8 @@
 package app.duet.mobile.core
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 internal data class PlaylistItem(
     val source: Source,
     val id: String,
@@ -43,12 +46,14 @@ internal data class GlobalSearchResult(
         get() = tracks.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()
 }
 
-internal enum class SearchCategory(val label: String) {
-    ALL("Всё"),
-    TRACKS("Треки"),
-    PLAYLISTS("Плейлисты"),
-    ALBUMS("Альбомы"),
-    ARTISTS("Исполнители")
+internal enum class SearchCategory(private val labelId: Int) {
+    ALL(R.string.msg_all_578),
+    TRACKS(R.string.msg_tracks),
+    PLAYLISTS(R.string.msg_playlists),
+    ALBUMS(R.string.msg_albums),
+    ARTISTS(R.string.msg_artists);
+
+    val label: String get() = appText(labelId)
 }
 
 internal fun GlobalSearchResult.filteredByService(service: Source?): GlobalSearchResult {
@@ -89,10 +94,12 @@ internal sealed class CollectionDetail {
         }
 }
 
-internal enum class WaveMode(val label: String) {
-    ALL("Вместе"),
-    YANDEX("Яндекс"),
-    VK("VK");
+internal enum class WaveMode(private val labelId: Int) {
+    ALL(R.string.msg_combined),
+    YANDEX(R.string.msg_yandex),
+    VK(R.string.msg_vk);
+
+    val label: String get() = appText(labelId)
 
     fun services(connected: Set<Source>): List<Source> = when (this) {
         ALL -> listOf(Source.YANDEX, Source.VK).filter { it in connected }
@@ -105,13 +112,17 @@ internal enum class WaveMode(val label: String) {
     }
 }
 
-internal data class WaveChoiceOption(val id: String, val label: String)
+internal data class WaveChoiceOption(val id: String, private val labelId: Int?) {
+    val label: String get() = labelId?.let { appText(it) } ?: id
+}
 
 internal data class WaveTuningGroup(
     val key: String,
-    val label: String,
+    private val labelId: Int,
     val choices: List<WaveChoiceOption>
-)
+) {
+    val label: String get() = appText(labelId)
+}
 
 internal data class WaveTuning(
     val values: Map<String, String>,

@@ -28,7 +28,7 @@
     <string name="customize">Full customization</string>
     <string name="close">Close</string>
     <string name="language">App language</string>
-    <string name="language_info">This alpha translates navigation, the settings menu and theme preview. Other screens are still in Russian.</string>
+    <string name="language_info">Changing the interface language does not translate song titles, lyrics or service pages.</string>
     <string name="sample_a">After Rain</string>
     <string name="sample_b">Horizon</string>
     <string name="sample_c">Polar Night</string>

@@ -1,5 +1,8 @@
 package app.duet.mobile.queue
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import app.duet.mobile.core.Track
 
@@ -7,7 +10,8 @@ enum class AudioFormat { MP3, HLS, AUTO }
 
 data class QueueSource(
     val key: String, val title: String, val artist: String, val format: AudioFormat,
-    val durationMs: Long = 0L, val coverUrl: String? = null
+    val durationMs: Long = 0L, val coverUrl: String? = null,
+    val occurrence: Long? = null
 ) {
     init { require(KEY.matches(key)) }
     val address: String get() = "duet://$key"
@@ -16,7 +20,7 @@ data class QueueSource(
 
 internal fun Track.previewSource(): QueueSource {
     require(source == Source.YANDEX)
-    return QueueSource("preview/$id",title,"$artist · фрагмент Яндекса",AudioFormat.MP3,duration.coerceAtLeast(0L),coverUrl)
+    return QueueSource("preview/$id",title,appText(R.string.msg_yandex_preview, artist),AudioFormat.MP3,duration.coerceAtLeast(0L),coverUrl)
 }
 
 internal fun Track.fullSource(): QueueSource {

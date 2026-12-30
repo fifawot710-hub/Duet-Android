@@ -26,7 +26,7 @@ import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Test
 
-class Version12RegressionTest {
+class Version12RegressionTest : app.duet.mobile.LocalizedTest() {
     @Test fun mixedOfflineQueueResolvesOnlyFromTheDeviceIndex() {
         val tracks = listOf(
             Track(Source.LOCAL, "abc", "Test", "A", 120000),

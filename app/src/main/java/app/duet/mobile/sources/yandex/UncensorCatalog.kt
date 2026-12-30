@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.yandex
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -186,12 +189,12 @@ internal class UncensorCatalog(
                         writeDataLocked(outcome.body)
                         writeMetaLocked(Meta(fetchedAtMs = now, etag = outcome.etag))
                     } else if (force) {
-                        lastError = "База пуста или имеет неподдерживаемый формат"
+                        lastError = appText(R.string.msg_database_empty_or_unsupported)
                     }
                 }
                 UncensorFetchOutcome.Failed -> {
                     if (force || entries.isEmpty()) {
-                        lastError = "Не удалось загрузить базу (проверьте интернет или адрес)"
+                        lastError = appText(R.string.msg_couldn_t_load_database_check_your)
                     }
                 }
             }

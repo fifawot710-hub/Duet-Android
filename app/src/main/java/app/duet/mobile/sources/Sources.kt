@@ -1,5 +1,8 @@
 package app.duet.mobile.sources
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import app.duet.mobile.core.CollectionDetail
 import app.duet.mobile.core.GlobalSearchResult
@@ -17,6 +20,8 @@ import app.duet.mobile.playback.LoudnessCatalog
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.pickTwinTrack
 import app.duet.mobile.security.AccountHintStore
+import app.duet.mobile.settings.AppSettingsStore
+import kotlinx.coroutines.flow.first
 import app.duet.mobile.security.AndroidSessionKey
 import app.duet.mobile.security.Secrets
 import app.duet.mobile.security.SessionUpgrade
@@ -45,7 +50,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Raised when a session is gone, so the UI can prompt to reconnect. */
-internal class SessionExpiredError(val service: Source, val status: Int? = null) : IOException("Сессия истекла — войдите в сервис заново")
+internal class SessionExpiredError(val service: Source, val status: Int? = null) : IOException(appText(R.string.msg_session_expired_sign_in_again_698))
 
 internal data class Account(
     val displayName: String,
@@ -194,6 +199,8 @@ internal object Sources {
     fun refreshUncensorNow(force: Boolean = true) {
         if (!::uncensor.isInitialized) return
         scope.launch(Dispatchers.IO) {
+            AppSettingsStore.loaded.first { it }
+            if (AppSettingsStore.state.value.offlineMode) return@launch
             publishUncensorStatus(refreshing = true)
             uncensor.loadAndRefreshIfStale(force = force)
             publishUncensorStatus(refreshing = false)
@@ -219,11 +226,11 @@ internal object Sources {
         }
     }
 
-    fun clearVkDisliked() {
-        if (!::vkDisliked.isInitialized) return
-        scope.launch(Dispatchers.IO) {
-            vkDisliked.clear()
-            vkDislikedCount.value = 0
+    fun clearVkDisliked(onDone: (Boolean) -> Unit) {
+        scope.launch {
+            val ok = ::vkDisliked.isInitialized && withContext(Dispatchers.IO) { vkDisliked.clear() }
+            if (ok) vkDislikedCount.value = 0
+            onDone(ok)
         }
     }
 
@@ -250,16 +257,17 @@ internal object Sources {
             }
             clearBrowser()
             if (!ready) {
+                AppSettingsStore.loaded.first { it }
                 restoreSources()
                 ready = true
                 initialized.value = true
-                scope.launch { verifyConnectedSessions() }
+                if (!AppSettingsStore.state.value.offlineMode) scope.launch { verifyConnectedSessions() }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             if (storageWarning.value == null) storageWarning.value =
-                "Защита прежнего входа не завершена. Не очищайте данные приложения. Повторите попытку."
+                appText(R.string.msg_your_previous_sign_in_is_not)
         } finally {
             busy.value = false
         }
@@ -272,7 +280,7 @@ internal object Sources {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            storageWarning.value = "Не удалось подтвердить очистку встроенного браузера. Повторите попытку."
+            storageWarning.value = appText(R.string.msg_couldn_t_confirm_browser_cleanup_try)
             throw StorageFailure()
         }
     }
@@ -298,10 +306,10 @@ internal object Sources {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: StorageFailure) {
-                errors[service] = if (connecting) "Вход не сохранён. Проверьте свободное место и повторите."
-                    else "Удаление входа не подтверждено. Повторите выход."
+                errors[service] = if (connecting) appText(R.string.msg_sign_in_not_saved_check_free)
+                    else appText(R.string.msg_couldn_t_confirm_removal_try_signing)
             } catch (_: Exception) {
-                errors[service] = if (connecting) "Вход отменён или не подтверждён." else "Ошибка выхода."
+                errors[service] = if (connecting) appText(R.string.msg_sign_in_canceled_or_not_confirmed) else appText(R.string.msg_sign_out_failed)
             } finally {
                 notifyConnections()
                 try {
@@ -318,7 +326,7 @@ internal object Sources {
     /** Called by the player at play time; links are short-lived by design. */
     fun resolveStream(service: Source, nativeId: String): String {
         val source = source(service)
-        if (!source.isConnected()) throw IOException("${service.label}: нет подключения")
+        if (!source.isConnected()) throw IOException(appText(R.string.msg_not_connected_705, service.label))
         return source.streamUrl(nativeId)
     }
 
@@ -397,17 +405,20 @@ internal object Sources {
     /** Search across all connected services in parallel, keeping results if one service fails. */
     suspend fun globalSearch(query: String): GlobalSearchResult = coroutineScope {
         val clean = query.trim()
-        if (clean.isEmpty()) return@coroutineScope GlobalSearchResult()
+        if (clean.isEmpty() || AppSettingsStore.state.value.offlineMode) return@coroutineScope GlobalSearchResult()
         val tasks = order.map { service ->
             service to async {
                 val src = source(service)
-                if (!src.isConnected()) return@async null
+                if (!src.isConnected() || AppSettingsStore.state.value.offlineMode) return@async null
+                val expected = src.getAccount() ?: return@async null
                 try {
-                    Result.success(src.search(clean))
+                    val result = src.search(clean)
+                    if (src.getAccount()?.libraryOwner != expected.libraryOwner) return@async null
+                    Result.success(result)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: SessionExpiredError) {
-                    markExpired(service)
+                    markExpired(service, expected)
                     Result.failure(e)
                 } catch (e: Exception) {
                     Result.failure(e)
@@ -420,7 +431,7 @@ internal object Sources {
             val outcome = deferred.await() ?: continue
             outcome.onSuccess { byService[service] = it }
             outcome.onFailure { err ->
-                searchErrors[service] = err.message ?: "Ошибка поиска в ${service.label}"
+                searchErrors[service] = err.message ?: appText(R.string.msg_search_failed_on, service.label)
             }
         }
         val ya = byService[Source.YANDEX] ?: GlobalSearchResult()
@@ -436,7 +447,8 @@ internal object Sources {
 
     suspend fun loadDetailTracks(detail: CollectionDetail): List<Track> {
         val src = source(detail.source)
-        if (!src.isConnected()) throw IOException("${detail.source.label}: нет подключения")
+        val expected = src.getAccount()
+        if (!src.isConnected()) throw IOException(appText(R.string.msg_not_connected_705, detail.source.label))
         return try {
             when (detail) {
                 is CollectionDetail.Playlist -> src.playlistTracks(detail.item.id)
@@ -444,7 +456,7 @@ internal object Sources {
                 is CollectionDetail.Artist -> src.artistTracks(detail.item.id)
             }
         } catch (e: SessionExpiredError) {
-            markExpired(detail.source)
+            markExpired(detail.source, expected)
             throw e
         }
     }
@@ -462,10 +474,10 @@ internal object Sources {
         }
     }
 
-    fun markExpired(service: Source) {
-        if (!source(service).isConnected()) return
+    fun markExpired(service: Source, expected: Account?) {
+        if (expected == null || source(service).getAccount() !== expected || !source(service).isConnected()) return
         source(service).invalidateSession()
-        errors[service] = "Сессия истекла — войдите в сервис заново"
+        errors[service] = appText(R.string.msg_session_expired_sign_in_again_698)
         notifyConnections()
     }
 
@@ -474,13 +486,13 @@ internal object Sources {
         coroutineScope {
             order.map { service ->
                 async {
-                    if (!source(service).isConnected()) return@async
+                    val expected = source(service).getAccount() ?: return@async
                     try {
                         if (source(service).verifySession()) notifyConnections()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: SessionExpiredError) {
-                        markExpired(service)
+                        markExpired(service, expected)
                     } catch (_: Exception) {
                         // Temporary network/server outage: keep local session & Room library available.
                     }
@@ -497,10 +509,14 @@ internal object Sources {
                     try {
                         source(service).restore()
                         errors[service] = null
+                    } catch (_: SessionExpiredError) {
+                        errors[service] = appText(R.string.msg_session_expired_sign_in_again_698)
+                    } catch (_: PendingIdentity) {
+                        errors[service] = appText(R.string.session_upgrade_online)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        errors[service] = "Не удалось прочитать защищённый вход. Повторите вход или удалите его."
+                        errors[service] = appText(R.string.msg_couldn_t_read_saved_sign_in)
                     }
                 }
             }.awaitAll()
@@ -513,3 +529,5 @@ internal object Sources {
         connections.value = order.map { Connection(it, source(it).isConnected(), source(it).getAccount(), errors[it]) }
     }
 }
+
+internal class PendingIdentity : Exception()

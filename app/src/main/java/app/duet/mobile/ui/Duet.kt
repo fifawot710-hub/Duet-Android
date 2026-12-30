@@ -1,5 +1,7 @@
 package app.duet.mobile.ui
 
+import app.duet.mobile.appText
+
 import app.duet.mobile.ui.theme.*
 import android.Manifest
 import android.content.pm.PackageManager
@@ -44,6 +46,7 @@ import app.duet.mobile.core.primaryArtistName
 import app.duet.mobile.downloads.DownloadManager
 import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.playback.PlaybackCommands
+import app.duet.mobile.playback.TrackWaveSource
 import app.duet.mobile.playback.Samples
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.asMediaItem
@@ -246,8 +249,24 @@ fun Duet(
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
+    val localIds = remember(localState.tracks) { localState.tracks.mapTo(HashSet()) { it.id } }
+    var checkingFile by remember(player) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun startQueue(items: List<MediaItem>, start: Int, shuffled: Boolean = false) {
-        player?.launchQueue(items, start, shuffled)
+        checkingFile?.cancel()
+        if (items.isEmpty()) return
+        // Check the actual first item, including when starting a shuffled library.
+        val firstIndex = if (shuffled) items.indices.random() else start
+        val selected = items.getOrNull(firstIndex) ?: return
+        val id = app.duet.mobile.queue.localId(selected.mediaId)
+        if (id == null) {
+            player?.launchQueue(items, firstIndex, shuffled)
+            return
+        }
+        checkingFile = uiScope.launch {
+            if (withContext(Dispatchers.IO) { LocalAudioManager.canOpen(id) }) {
+                player?.launchQueue(items, firstIndex, shuffled)
+            } else toast(appText(R.string.msg_file_unavailable_rescan_the_folder_in))
+        }
     }
 
     var searchSelection by remember(activeTab, connected, offlineActive, detail) { mutableStateOf<Track?>(null) }
@@ -263,34 +282,38 @@ fun Duet(
             }
         }
         if (queue != null) startQueue(queue.first, queue.second)
-        else toast("Этот трек сейчас недоступен")
+        else toast(appText(R.string.msg_this_track_is_currently_unavailable))
         searchSelection = null
     }
 
     fun playSamples() {
         if (player?.isConnected != true) {
-            toast("Плеер ещё подключается…")
+            toast(appText(R.string.msg_connecting_to_the_player))
             return
         }
         uiScope.launch {
             val items = withContext(Dispatchers.IO) { Samples.queue(context) }
             startQueue(items, 0)
-            toast("Запущена проба звука (4 × 12 с)")
+            toast(appText(R.string.msg_sound_test_started_4_12_s))
         }
+    }
+
+    fun canQueueTrack(t: Track): Boolean = when {
+        t.source == Source.LOCAL -> t.id in localIds
+        offlineActive -> t.key in offlineReadyKeys
+        else -> t.isDirectlyPlayable(connected, offlineReadyKeys)
     }
 
     fun startTracks(tracks: List<Track>, start: Int, shuffled: Boolean = false) {
-        val playable = tracks.filter { t ->
-            if (offlineActive) t.source == Source.LOCAL || t.key in offlineReadyKeys
-            else t.isDirectlyPlayable(connected, offlineReadyKeys)
-        }
-        if (playable.isEmpty()) return
-        startQueue(playable.map { it.streamSource().asMediaItem() }, start, shuffled)
+        val selected = tracks.getOrNull(start) ?: return
+        val playable = tracks.filter(::canQueueTrack)
+        val index = if (shuffled) 0 else playable.indexOfFirst { it === selected }
+        if (index < 0 || playable.isEmpty()) return
+        startQueue(playable.map { it.streamSource().asMediaItem() }, index, shuffled)
     }
 
     fun enqueueNext(track: Track) {
-        val canQueue = if (offlineActive) track.source == Source.LOCAL || track.key in offlineReadyKeys
-        else track.isDirectlyPlayable(connected, offlineReadyKeys)
+        val canQueue = canQueueTrack(track)
         if (player?.isConnected != true || !canQueue) return
         val item = track.streamSource().asMediaItem()
         if (player.mediaItemCount == 0) {
@@ -298,48 +321,44 @@ fun Duet(
         } else {
             val insertAt = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
             player.addMediaItem(insertAt, item)
-            toast("Следующим: ${track.title}")
+            toast(appText(R.string.msg_up_next, track.title))
         }
     }
 
     fun enqueueEnd(track: Track) {
-        val canQueue = if (offlineActive) track.source == Source.LOCAL || track.key in offlineReadyKeys
-        else track.isDirectlyPlayable(connected, offlineReadyKeys)
+        val canQueue = canQueueTrack(track)
         if (player?.isConnected != true || !canQueue) return
         val item = track.streamSource().asMediaItem()
         if (player.mediaItemCount == 0) {
             startQueue(listOf(item), 0)
         } else {
             player.addMediaItem(item)
-            toast("В конец очереди: ${track.title}")
+            toast(appText(R.string.msg_added_to_end_of_queue, track.title))
         }
     }
 
     fun enqueueDownloads(tracks: List<Track>) {
         if (offlineActive) {
-            toast("Отключите оффлайн-режим, чтобы скачивать новые треки")
+            toast(appText(R.string.msg_turn_off_offline_mode_to_download))
             return
         }
         DownloadManager.enqueue(tracks) { added ->
             toast(when (added) {
-                null -> "Не удалось сохранить очередь загрузок"
-                0 -> "Эти треки уже скачаны или в очереди"
-                1 -> "Добавлено в загрузку (Music/Duet)"
-                else -> "В очередь загрузки: ${trackCountLabel(added)}"
+                null -> appText(R.string.msg_couldn_t_save_the_download_queue)
+                0 -> appText(R.string.msg_these_tracks_are_already_downloaded_or)
+                1 -> appText(R.string.msg_queued_for_download_music_duet)
+                else -> appText(R.string.msg_queued_for_download, trackCountLabel(added))
             })
         }
     }
 
-    fun removeDownload(track: Track) {
-        DownloadManager.remove(track.key) { ok ->
-            toast(if (ok) "Удалено из загрузок: ${track.title}" else "Не удалось удалить файл. Повторите удаление.")
-        }
-    }
+    val requestRemoval = app.duet.mobile.ui.settings.rememberDownloadRemoval(::toast)
+    fun removeDownload(track: Track) = requestRemoval(track.key)
 
     fun openArtistFromTrack(track: Track) {
         val artist = primaryArtistName(track.artist)
         if (artist.isEmpty()) {
-            toast("У трека не указан исполнитель")
+            toast(appText(R.string.msg_no_artist_listed_for_this_track))
             return
         }
         playerExpanded = false
@@ -358,11 +377,11 @@ fun Duet(
 
     fun openAlbumFromTrack(track: Track) {
         if (offlineActive) {
-            toast("Открытие альбома недоступно в оффлайн-режиме")
+            toast(appText(R.string.msg_albums_are_unavailable_offline))
             return
         }
         if (!track.source.isOnlineService || track.source !in connected) {
-            toast("Подключите ${track.source.label} в «Настройках → Аккаунты»")
+            toast(appText(R.string.msg_connect_in_settings_accounts, track.source.label))
             return
         }
         playerExpanded = false
@@ -380,7 +399,7 @@ fun Duet(
             )
             return
         }
-        toast("Ищем альбом…")
+        toast(appText(R.string.msg_looking_for_the_album))
         uiScope.launch {
             val foundAlbum = runCatching {
                 val res = Sources.source(track.source).search("${track.artist} ${track.title}".trim())
@@ -392,7 +411,7 @@ fun Duet(
             if (foundAlbum != null) {
                 detail = CollectionDetail.Album(foundAlbum)
             } else {
-                toast("Альбом для этого трека не найден")
+                toast(appText(R.string.msg_no_album_found_for_this_track))
             }
         }
     }
@@ -401,14 +420,15 @@ fun Duet(
         if (tracks.isEmpty()) return
         model.createDuetPlaylist(name, tracks) { count ->
             toast(when {
-                count == null -> "Плейлист не сохранён. Очередь не изменена."
-                count < tracks.size -> "Плейлист «$name»: ${trackCountLabel(count)} без повторов"
-                else -> "Плейлист «$name» сохранён (${trackCountLabel(count)})"
+                count == null -> appText(R.string.msg_playlist_not_saved_your_queue_is)
+                count < tracks.size -> appText(R.string.msg_without_duplicates, name, trackCountLabel(count))
+                else -> appText(R.string.msg_playlist_saved, name, trackCountLabel(count))
             })
         }
     }
 
     fun clearPlayerQueue() {
+        checkingFile?.cancel()
         if (player?.isConnected != true) return
         player.sendCustomCommand(PlaybackCommands.STOP_WAVE, Bundle.EMPTY)
         player.sendCustomCommand(PlaybackCommands.RESET_SHUFFLE, Bundle.EMPTY)
@@ -416,15 +436,15 @@ fun Duet(
         player.clearMediaItems()
         pendingOpenPlayer = false
         playerExpanded = false
-        toast("Очередь очищена")
+        toast(appText(R.string.msg_queue_cleared))
     }
 
     fun handleToggleLike(track: Track) {
         model.toggleLike(track, inWave = playerState.waveActive) { outcome ->
             outcome.onSuccess { nowLiked ->
-                toast(if (nowLiked) "Добавлено в избранное" else "Убрано из избранного")
+                toast(if (nowLiked) appText(R.string.msg_added_to_favorites) else appText(R.string.msg_removed_from_favorites))
             }.onFailure { err ->
-                toast(err.message ?: "Не удалось обновить избранное")
+                toast(err.message ?: appText(R.string.msg_couldn_t_update_favorites))
             }
         }
     }
@@ -432,9 +452,9 @@ fun Duet(
     fun handleDislike(track: Track) {
         model.dislikeTrack(track, inWave = playerState.waveActive) { outcome ->
             outcome.onSuccess {
-                toast(if (track.source == Source.YANDEX) "Не нравится · пропускаем" else "Скрыто из волны и избранного")
+                toast(if (track.source == Source.YANDEX) appText(R.string.msg_disliked_skipping) else appText(R.string.msg_hidden_from_my_wave_and_favorites))
             }.onFailure { err ->
-                toast(err.message ?: "Не удалось отметить трек")
+                toast(err.message ?: appText(R.string.msg_couldn_t_mark_this_track))
             }
         }
         if (player?.isConnected == true) {
@@ -447,33 +467,43 @@ fun Duet(
 
     fun startWave(mode: WaveMode) {
         if (offlineActive) {
-            toast("«Моя волна» требует интернет — отключите оффлайн-режим")
+            toast(appText(R.string.msg_my_wave_needs_internet_access_turn))
             return
         }
         if (player?.isConnected != true) {
-            toast("Плеер ещё подключается…")
+            toast(appText(R.string.msg_connecting_to_the_player))
             return
         }
+        checkingFile?.cancel()
         player.sendCustomCommand(PlaybackCommands.START_WAVE, PlaybackCommands.waveBundle(mode.name))
     }
 
-    fun startTrackWave(track: Track) {
+    val waveResources = LocalResources.current
+    var chooseWaveFor by remember { mutableStateOf<Track?>(null) }
+    fun requestTrackWave(track: Track, choice: TrackWaveSource) {
         if (player?.isConnected != true) {
-            toast("Плеер ещё подключается…")
+            toast(waveResources.getString(R.string.wave_connecting))
             return
         }
         if (offlineActive) {
-            toast("Волна по треку недоступна в оффлайн-режиме")
+            toast(waveResources.getString(R.string.wave_offline))
             return
         }
-        if (track.source.isOnlineService && track.source !in connected) {
-            toast("Подключите ${track.source.label} в «Настройках → Аккаунты»")
+        if (connected.none { it.isOnlineService }) {
+            toast(waveResources.getString(R.string.wave_need_service))
             return
         }
-        if (track.source == Source.LOCAL && connected.isEmpty()) {
-            toast("Для волны по локальному файлу подключите Яндекс или VK")
+        if (choice == TrackWaveSource.ASK) {
+            chooseWaveFor = track
             return
         }
+        val targets = choice.targets(track.source)
+        if (targets.none { it in connected }) {
+            val name = if (targets.first() == Source.YANDEX) waveResources.getString(R.string.stats_ya) else "VK"
+            toast(waveResources.getString(R.string.wave_need, name))
+            return
+        }
+        checkingFile?.cancel()
         player.sendCustomCommand(
             PlaybackCommands.START_TRACK_WAVE,
             PlaybackCommands.trackWaveBundle(
@@ -482,28 +512,31 @@ fun Duet(
                 title = track.title,
                 artist = track.artist,
                 durationMs = track.duration,
-                coverUrl = track.coverUrl
+                coverUrl = track.coverUrl,
+                choice = choice
             )
         )
-        toast("Запущена волна по треку «${track.title}»")
+        toast(waveResources.getString(R.string.wave_pending))
     }
+
+    fun startTrackWave(track: Track) = requestTrackWave(track, appSettings.trackWaveSource)
 
     fun rescueAndPlay(track: Track) {
         val other = if (track.source == Source.YANDEX) Source.VK else Source.YANDEX
         if (other !in connected) {
-            toast("Подключите ${other.label} для автоподмены")
+            toast(appText(R.string.msg_connect_for_automatic_fallback, other.label))
             return
         }
-        toast("Ищем копию в ${other.label}…")
+        toast(appText(R.string.msg_looking_for_a_match_on, other.label))
         uiScope.launch {
             val twin = Sources.findTwinInOtherService(track)
             if (twin != null) {
                 val item = twin.streamSource().asMediaItem()
                 TrackRescueRegistry.recordRescued(item.mediaId, twin)
                 startQueue(listOf(item), 0)
-                toast("Спасён из ${other.label}: ${twin.title}")
+                toast(appText(R.string.msg_playing_a_match_from, other.label, twin.title))
             } else {
-                toast("Точная копия в ${other.label} не найдена")
+                toast(appText(R.string.msg_no_exact_match_found_on, other.label))
             }
         }
     }
@@ -534,7 +567,7 @@ fun Duet(
                                         activity?.finish()
                                     } else {
                                         lastBackPressMs = now
-                                        toast("Нажмите ещё раз для выхода")
+                                        toast(appText(R.string.msg_press_again_to_exit))
                                     }
                                 }
                             }
@@ -548,6 +581,7 @@ fun Duet(
                             if (activeDetail != null) {
                                 DetailScreen(
                                     detail = activeDetail,
+                                    localIds = localIds,
                                     connected = connected,
                                     offlineActive = offlineActive,
                                     downloads = downloads,
@@ -571,15 +605,20 @@ fun Duet(
                                     swipeRightPlayNext = appSettings.swipeListRightPlayNext,
                                     swipeLeftAddEnd = appSettings.swipeListLeftAddEnd,
                                     onRemoveFromLocalPlaylist = { plId, key ->
-                                        model.removeTrackFromDuetPlaylist(plId, key)
-                                        toast("Убрано из плейлиста")
+                                        model.removeTrackFromDuetPlaylist(plId, key) { ok ->
+                                            toast(appText(if (ok) R.string.msg_removed_from_playlist else R.string.playlist_edit_failed))
+                                        }
                                     },
-                                    onMoveInLocalPlaylist = model::moveTrackInDuetPlaylist
+                                    onMoveInLocalPlaylist = { plId, key, delta ->
+                                        model.moveTrackInDuetPlaylist(plId, key, delta) { ok ->
+                                            if (!ok) toast(appText(R.string.playlist_edit_failed))
+                                        }
+                                    }
                                 )
                             } else {
                                 if (connectionError) {
                                     Text(
-                                        "Не удалось подключить плеер",
+                                        appText(R.string.msg_couldn_t_connect_to_the_player),
                                         color = gold,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(bottom = 6.dp)
@@ -599,18 +638,18 @@ fun Duet(
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                text = "Доступен Дуэт ${availableRelease.versionName}",
+                                                text = appText(R.string.msg_duet_is_available, availableRelease.versionName),
                                                 color = ink,
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
-                                            Text("Нажмите, чтобы скачать APK", color = sub, fontSize = 11.sp)
+                                            Text(appText(R.string.msg_tap_to_download_the_apk), color = sub, fontSize = 11.sp)
                                         }
                                         TextButton(
                                             onClick = { AppSettingsStore.setDismissedUpdateTag(availableRelease.tagName) },
                                             contentPadding = PaddingValues(horizontal = 8.dp)
                                         ) {
-                                            Text("Позже", color = sub, fontSize = 12.sp)
+                                            Text(appText(R.string.msg_later), color = sub, fontSize = 12.sp)
                                         }
                                         Button(
                                             onClick = {
@@ -620,7 +659,7 @@ fun Duet(
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                             modifier = Modifier.heightIn(min = 36.dp)
                                         ) {
-                                            Text("Обновить", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(appText(R.string.msg_update_app), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -695,9 +734,9 @@ fun Duet(
                                                         val playlistsCount = playlistsState.items.size
                                                         val historyCount = historyRows.size
                                                         listOf(
-                                                            "Треки" to tracksCount,
-                                                            "Плейлисты" to playlistsCount,
-                                                            "История" to historyCount
+                                                            appText(R.string.msg_tracks) to tracksCount,
+                                                            appText(R.string.msg_playlists) to playlistsCount,
+                                                            stringResource(R.string.hist_title) to historyCount
                                                         ).forEachIndexed { idx, (label, count) ->
                                                             val selected = favoritesSection == idx
                                                             FilterChip(
@@ -720,7 +759,7 @@ fun Duet(
                                                     ) {
                                                         Icon(
                                                             imageVector = PlayerIcons.CloudOff,
-                                                            contentDescription = if (offlineActive) "Оффлайн-режим включён" else "Включить оффлайн-режим",
+                                                            contentDescription = if (offlineActive) appText(R.string.msg_offline_mode_on) else appText(R.string.msg_turn_on_offline_mode),
                                                             tint = if (offlineActive) mint else sub
                                                         )
                                                     }
@@ -735,7 +774,7 @@ fun Duet(
                                                         ) {
                                                             Icon(
                                                                 Icons.Default.Refresh,
-                                                                if (favoritesSection == 0) "Обновить" else "Обновить плейлисты",
+                                                                if (favoritesSection == 0) appText(R.string.msg_refresh) else appText(R.string.msg_refresh_playlists),
                                                                 tint = if (isSectionSyncing) sub else sky
                                                             )
                                                         }
@@ -754,8 +793,8 @@ fun Duet(
                                                         Icon(PlayerIcons.CloudOff, null, tint = mint, modifier = Modifier.size(16.dp))
                                                         Spacer(Modifier.width(8.dp))
                                                         Text(
-                                                            text = if (autoBanner) "Оффлайн (нет сети) · только локальные"
-                                                            else "Оффлайн-режим · только треки на телефоне",
+                                                            text = if (autoBanner) appText(R.string.msg_offline_no_network_local_only)
+                                                            else appText(R.string.msg_offline_mode_on_this_device_only),
                                                             color = mint,
                                                             fontSize = 12.sp,
                                                             fontWeight = FontWeight.Medium,
@@ -769,7 +808,7 @@ fun Duet(
                                                             contentPadding = PaddingValues(horizontal = 8.dp)
                                                         ) {
                                                             Text(
-                                                                text = if (appSettings.offlineMode) "Онлайн" else "Настроить",
+                                                                text = if (appSettings.offlineMode) appText(R.string.msg_go_online) else appText(R.string.msg_settings),
                                                                 color = sky,
                                                                 fontSize = 12.sp
                                                             )
@@ -826,22 +865,23 @@ fun Duet(
                                                         onOpenPlaylist = { pl -> detail = CollectionDetail.Playlist(pl) },
                                                         onCreatePlaylist = { name ->
                                                             model.createDuetPlaylist(name) {
-                                                                toast(if (it != null) "Создан плейлист «$name»" else "Не удалось создать плейлист")
+                                                                toast(if (it != null) appText(R.string.msg_created_playlist, name) else appText(R.string.msg_couldn_t_create_playlist))
                                                             }
                                                         },
                                                         onRenamePlaylist = { id, newName ->
                                                             model.renameDuetPlaylist(id, newName) { ok ->
-                                                                toast(if (ok) "Плейлист переименован" else "Не удалось переименовать плейлист")
+                                                                toast(if (ok) appText(R.string.msg_playlist_renamed) else appText(R.string.msg_couldn_t_rename_playlist))
                                                             }
                                                         },
                                                         onDeletePlaylist = { id ->
                                                             model.deleteDuetPlaylist(id) { ok ->
-                                                                toast(if (ok) "Плейлист удалён" else "Не удалось удалить плейлист")
+                                                                toast(if (ok) appText(R.string.msg_playlist_deleted) else appText(R.string.msg_couldn_t_delete_playlist))
                                                             }
                                                         }
                                                     )
                                                     else -> HistoryView(
                                                         rows = historyRows,
+                                                        localIds = localIds,
                                                         historyEnabled = appSettings.historyEnabled,
                                                         connected = connected,
                                                         offlineActive = offlineActive,
@@ -902,21 +942,26 @@ fun Duet(
                                         appSettings = appSettings,
                                         connected = connected,
                                         queueTrackCount = playerState.items.size,
-                                        historyCount = historyRows.size,
+                                        historyRows = historyRows,
+                                        onPlayTop = { tracks, index -> startTracks(tracks, index) },
+                                        canPlayTop = ::canQueueTrack,
                                         retry = model::retry,
                                         acceptMassDrop = model::acceptMassDrop,
                                         refreshService = model::refreshService,
                                         onClearVkDisliked = {
-                                            Sources.clearVkDisliked()
-                                            toast("Скрытые треки VK возвращены в волну")
+                                            Sources.clearVkDisliked { ok ->
+                                                toast(appText(if (ok) R.string.msg_hidden_vk_tracks_restored_to_my else R.string.action_clear_failed))
+                                            }
                                         },
                                         onClearSearchHistory = {
-                                            model.clearSearchHistory()
-                                            toast("История поиска очищена")
+                                            model.clearSearchHistory {
+                                                toast(appText(R.string.msg_search_history_cleared))
+                                            }
                                         },
                                         onClearPlayHistory = {
-                                            model.clearHistory()
-                                            toast("История прослушиваний очищена")
+                                            model.clearHistory { ok ->
+                                                toast(appText(if (ok) R.string.msg_listening_history_cleared else R.string.action_clear_failed))
+                                            }
                                         },
                                         onPlaySamples = ::playSamples,
                                         onShowToast = ::toast
@@ -975,6 +1020,36 @@ fun Duet(
                     ) }
                 }
 
+                chooseWaveFor?.let { seed ->
+                    AlertDialog(
+                        onDismissRequest = { chooseWaveFor = null },
+                        title = { Text(stringResource(R.string.wave_pref)) },
+                        text = {
+                            Column {
+                                Text(listOf(seed.artist, seed.title).filter(String::isNotBlank).joinToString(" — "),
+                                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                for (choice in listOf(TrackWaveSource.YANDEX, TrackWaveSource.VK)) {
+                                    val source = choice.targets(seed.source).single()
+                                    TextButton(
+                                        enabled = source in connected && !offlineActive,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        onClick = {
+                                            chooseWaveFor = null
+                                            requestTrackWave(seed, choice)
+                                        }
+                                    ) {
+                                        Text(if (source == Source.YANDEX) stringResource(R.string.stats_ya) else "VK")
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            TextButton(onClick = { chooseWaveFor = null }) { Text(stringResource(R.string.wave_close)) }
+                        }
+                    )
+                }
+
                 playlistPickerTrack?.let { pickTrack ->
                     PlaylistPickerDialog(
                         track = pickTrack,
@@ -984,16 +1059,16 @@ fun Duet(
                             playlistPickerTrack = null
                             model.addTrackToDuetPlaylist(pl.id, pickTrack) { added ->
                                 toast(when (added) {
-                                    true -> "Добавлено в «${pl.title}»"
-                                    false -> "Трек уже есть в «${pl.title}»"
-                                    null -> "Не удалось сохранить трек"
+                                    true -> appText(R.string.msg_added_to, pl.title)
+                                    false -> appText(R.string.msg_track_already_in, pl.title)
+                                    null -> appText(R.string.msg_couldn_t_save_track)
                                 })
                             }
                         },
                         onCreateAndAdd = { newName ->
                             playlistPickerTrack = null
                             model.createDuetPlaylist(newName, listOf(pickTrack)) {
-                                toast(if (it == 1) "Создан плейлист «$newName» и добавлен трек" else "Не удалось сохранить плейлист")
+                                toast(if (it == 1) appText(R.string.msg_created_and_added_track, newName) else appText(R.string.msg_couldn_t_save_playlist))
                             }
                         }
                     )

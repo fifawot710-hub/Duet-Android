@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.wave
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -72,7 +75,7 @@ internal fun WaveScreen(
         if (playerState.waveActive) selectedMode = playerState.waveMode
     }
 
-    val isThisWavePlaying = playerState.waveActive && playerState.waveMode == selectedMode && playerState.playing
+    val isThisWavePlaying = playerState.waveActive && playerState.waveMode == selectedMode && playerState.showPause
     val isThisWaveActive = playerState.waveActive && playerState.waveMode == selectedMode
     val canRunMode = selectedMode.services(connected).isNotEmpty()
     val showYandexTuning = Source.YANDEX in connected && (selectedMode == WaveMode.YANDEX || selectedMode == WaveMode.ALL)
@@ -143,16 +146,16 @@ internal fun WaveScreen(
                     Column(Modifier.weight(1f)) {
                         val isTrackWave = playerState.waveActive && !playerState.waveSeedLabel.isNullOrBlank()
                         Text(
-                            text = if (isTrackWave) "Волна по треку" else "Моя волна",
+                            text = if (isTrackWave) appText(R.string.msg_track_radio) else appText(R.string.msg_my_wave),
                             color = ink,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
                         val modeSubtitle = when {
                             isTrackWave -> playerState.waveSeedLabel.orEmpty()
-                            selectedMode == WaveMode.ALL -> "Яндекс и VK вперемешку · бесконечный поток"
-                            selectedMode == WaveMode.YANDEX -> "Персональная станция Яндекс Музыки"
-                            else -> "Аудио-микс VK Музыки"
+                            selectedMode == WaveMode.ALL -> appText(R.string.msg_an_endless_mix_of_yandex_and)
+                            selectedMode == WaveMode.YANDEX -> appText(R.string.msg_personal_yandex_music_station)
+                            else -> appText(R.string.msg_vk_music_mix)
                         }
                         Text(
                             text = modeSubtitle,
@@ -169,7 +172,7 @@ internal fun WaveScreen(
                             enabled = !playerState.waveLoading && canRunMode,
                             modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Default.Refresh, "Обновить волну", tint = sky)
+                            Icon(Icons.Default.Refresh, appText(R.string.msg_refresh_my_wave), tint = sky)
                         }
                     }
                 }
@@ -186,7 +189,7 @@ internal fun WaveScreen(
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(
-                                text = playerState.currentTitle.ifBlank { "Без названия" },
+                                text = playerState.currentTitle.ifBlank { appText(R.string.msg_untitled) },
                                 color = ink,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -227,7 +230,7 @@ internal fun WaveScreen(
                                 color = paper
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Загружаем…", fontWeight = FontWeight.SemiBold)
+                            Text(appText(R.string.msg_loading), fontWeight = FontWeight.SemiBold)
                         } else {
                             Icon(
                                 imageVector = if (isThisWavePlaying) PlayerIcons.Pause else Icons.Default.PlayArrow,
@@ -237,9 +240,9 @@ internal fun WaveScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = when {
-                                    isThisWavePlaying -> "Пауза"
-                                    isThisWaveActive -> "Продолжить"
-                                    else -> "Слушать волну"
+                                    isThisWavePlaying -> appText(R.string.msg_pause)
+                                    isThisWaveActive -> appText(R.string.msg_resume)
+                                    else -> appText(R.string.msg_play_my_wave)
                                 },
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -256,7 +259,7 @@ internal fun WaveScreen(
                                 onClick = { onDislike(currentTrack) },
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .semantics { contentDescription = "Не нравится" }
+                                    .semantics { contentDescription = appText(R.string.msg_dislike) }
                             ) {
                                 Icon(PlayerIcons.HeartOff, null, tint = sub, modifier = Modifier.size(22.dp))
                             }
@@ -266,7 +269,7 @@ internal fun WaveScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .semantics {
-                                        contentDescription = if (liked) "Убрать из избранного" else "Нравится"
+                                        contentDescription = if (liked) appText(R.string.msg_remove_from_favorites) else appText(R.string.msg_like)
                                     }
                             ) {
                                 Icon(
@@ -282,7 +285,7 @@ internal fun WaveScreen(
                             enabled = playerState.canNext,
                             modifier = Modifier
                                 .size(48.dp)
-                                .semantics { contentDescription = "Следующий трек" }
+                                .semantics { contentDescription = appText(R.string.msg_next_track) }
                         ) {
                             Icon(PlayerIcons.SkipNext, null, tint = ink, modifier = Modifier.size(24.dp))
                         }
@@ -297,7 +300,7 @@ internal fun WaveScreen(
                 }
                 if (connected.isEmpty()) {
                     Text(
-                        "Войдите в Яндекс или VK в «Настройках → Аккаунты», чтобы слушать «Мою волну».",
+                        appText(R.string.msg_sign_in_to_yandex_or_vk),
                         color = sub,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(top = 10.dp)
@@ -306,7 +309,7 @@ internal fun WaveScreen(
                         onClick = onOpenAccounts,
                         modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)
                     ) {
-                        Text("Подключить аккаунты", color = sky)
+                        Text(appText(R.string.msg_connect_accounts), color = sky)
                     }
                 }
             }
@@ -331,7 +334,7 @@ internal fun WaveScreen(
                     Icon(PlayerIcons.Tune, null, tint = sky, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (selectedMode == WaveMode.ALL) "Настройки волны (Яндекс)" else "Настройки волны",
+                        text = if (selectedMode == WaveMode.ALL) appText(R.string.msg_wave_settings_yandex) else appText(R.string.msg_wave_settings),
                         color = ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -340,7 +343,7 @@ internal fun WaveScreen(
                     if (tuningState.saving || tuningState.loading) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = sky)
                     } else {
-                        Text(if (tuningExpanded) "Скрыть" else "Открыть", color = sky, fontSize = 12.sp)
+                        Text(if (tuningExpanded) appText(R.string.msg_hide) else appText(R.string.msg_open), color = sky, fontSize = 12.sp)
                     }
                 }
 
@@ -348,9 +351,9 @@ internal fun WaveScreen(
                     Spacer(Modifier.height(8.dp))
                     if (!showYandexTuning) {
                         val msg = if (selectedMode == WaveMode.VK) {
-                            "VK не поддерживает сохранение настроек волны через веб-API — микс подбирается автоматически на стороне VK."
+                            appText(R.string.msg_vk_doesn_t_support_saving_radio)
                         } else {
-                            "Войдите в Яндекс Музыку в «Настройках → Аккаунты», чтобы настраивать настроение, язык и подбор волны."
+                            appText(R.string.msg_sign_in_to_yandex_music_in)
                         }
                         Text(msg, color = sub, fontSize = 13.sp, lineHeight = 18.sp)
                     } else if (tuningState.tuning != null && tuningState.tuning.groups.isNotEmpty()) {
@@ -383,7 +386,7 @@ internal fun WaveScreen(
                         }
                         if (selectedMode == WaveMode.ALL && Source.VK in connected) {
                             Text(
-                                "Настройки применяются к трекам Яндекса. Для VK веб-API не даёт менять параметры микса.",
+                                appText(R.string.msg_these_preferences_apply_to_yandex_tracks),
                                 color = sub,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
@@ -393,9 +396,9 @@ internal fun WaveScreen(
                     } else if (tuningState.error != null) {
                         Text(tuningState.error, color = gold, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
-                        OutlinedButton(onClick = onLoadTuning) { Text("Повторить") }
+                        OutlinedButton(onClick = onLoadTuning) { Text(appText(R.string.msg_retry)) }
                     } else if (!tuningState.loading) {
-                        Text("Настройки станции недоступны", color = sub, fontSize = 13.sp)
+                        Text(appText(R.string.msg_station_settings_unavailable), color = sub, fontSize = 13.sp)
                     }
                 }
             }
@@ -405,7 +408,7 @@ internal fun WaveScreen(
         if (upcoming.isNotEmpty()) {
             item(key = "wave-upcoming-header") {
                 Text(
-                    text = "Сейчас и далее в волне",
+                    text = appText(R.string.msg_now_and_next_in_my_wave),
                     color = ink,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -444,7 +447,7 @@ internal fun WaveScreen(
                         showSourceBadge = true
                     )
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Без названия" }
+                        val title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { appText(R.string.msg_untitled) }
                         Text(
                             text = if (isCurrent) "▶ $title" else title,
                             color = if (isCurrent) sky else ink,
@@ -465,7 +468,7 @@ internal fun WaveScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .semantics {
-                                    contentDescription = if (liked) "Убрать из избранного" else "Добавить в избранное"
+                                    contentDescription = if (liked) appText(R.string.msg_remove_from_favorites) else appText(R.string.msg_add_to_favorites)
                                 }
                         ) {
                             Icon(

@@ -1,5 +1,9 @@
 package app.duet.mobile.ui.collection
 
+import app.duet.mobile.appCount
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import androidx.compose.foundation.background
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.BorderStroke
@@ -70,8 +74,8 @@ internal fun ColumnScope.PlaylistsView(
             val count = if (s == null) state.items.size else counts[s] ?: 0
             val color = s?.tint ?: sky
             val label = when (s) {
-                null -> "Все"
-                Source.LOCAL -> "Дуэт"
+                null -> appText(R.string.msg_all)
+                Source.LOCAL -> appText(R.string.app_name)
                 else -> s.label
             }
             FilterChip(
@@ -100,7 +104,7 @@ internal fun ColumnScope.PlaylistsView(
     ) {
         Icon(Icons.Default.Add, contentDescription = null, tint = mint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Создать свой плейлист", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Text(appText(R.string.msg_create_playlist), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 
     state.warnings.forEach { (service, msg) ->
@@ -117,7 +121,7 @@ internal fun ColumnScope.PlaylistsView(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Создайте свой плейлист для локальных и смешанных треков, или подключите Яндекс / VK в «Настройках → Аккаунты».",
+                appText(R.string.msg_create_a_playlist_with_local_and),
                 color = sub,
                 fontSize = 14.sp
             )
@@ -125,14 +129,14 @@ internal fun ColumnScope.PlaylistsView(
                 onClick = onOpenAccounts,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Подключить аккаунты", color = sky)
+                Text(appText(R.string.msg_connect_accounts), color = sky)
             }
         }
     } else if (!state.loading && visible.isEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(
-                if (offlineActive) "Своих плейлистов пока нет. Создайте плейлист и добавляйте туда локальные или скачанные треки."
-                else "Плейлистов пока нет. Создайте свой или потяните вниз, чтобы обновить.",
+                if (offlineActive) appText(R.string.msg_no_playlists_yet_create_one_and)
+                else appText(R.string.msg_no_playlists_yet_create_one_or),
                 color = sub,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 12.dp)
@@ -173,7 +177,7 @@ internal fun ColumnScope.PlaylistsView(
                             overflow = TextOverflow.Ellipsis
                         )
                         val meta = buildList {
-                            add(if (pl.isLocalDuetPlaylist) "Плейлист Дуэта" else pl.source.label)
+                            add(if (pl.isLocalDuetPlaylist) appText(R.string.msg_duet_playlist) else pl.source.label)
                             if (pl.trackCount > 0 || pl.isLocalDuetPlaylist) add(trackCountLabel(pl.trackCount))
                             if (!pl.isLocalDuetPlaylist) pl.subtitle?.takeIf { it.isNotBlank() }?.let { add(it) }
                         }.joinToString(" · ")
@@ -188,15 +192,15 @@ internal fun ColumnScope.PlaylistsView(
                     if (pl.isLocalDuetPlaylist) {
                         Box {
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.MoreVert, "Действия с плейлистом", tint = sub)
+                                Icon(Icons.Default.MoreVert, appText(R.string.msg_playlist_actions), tint = sub)
                             }
                             ActionSheet(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Переименовать") },
+                                    text = { Text(appText(R.string.msg_rename)) },
                                     onClick = { menuOpen = false; renameTarget = pl }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Удалить плейлист") },
+                                    text = { Text(appText(R.string.msg_delete_playlist)) },
                                     onClick = { menuOpen = false; deleteTarget = pl }
                                 )
                             }
@@ -209,8 +213,8 @@ internal fun ColumnScope.PlaylistsView(
 
     if (createOpen) {
         PlaylistNameDialog(
-            title = "Новый плейлист Дуэта",
-            confirmLabel = "Создать",
+            title = appText(R.string.msg_new_duet_playlist),
+            confirmLabel = appText(R.string.msg_create),
             onDismiss = { createOpen = false },
             onConfirm = { name ->
                 createOpen = false
@@ -221,9 +225,9 @@ internal fun ColumnScope.PlaylistsView(
 
     renameTarget?.let { pl ->
         PlaylistNameDialog(
-            title = "Переименовать плейлист",
+            title = appText(R.string.msg_rename_playlist),
             initialName = pl.title,
-            confirmLabel = "Сохранить",
+            confirmLabel = appText(R.string.msg_save),
             onDismiss = { renameTarget = null },
             onConfirm = { newName ->
                 renameTarget = null
@@ -235,8 +239,8 @@ internal fun ColumnScope.PlaylistsView(
     deleteTarget?.let { pl ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("Удалить «${pl.title}»?") },
-            text = { Text("Удалится только сам список. Файлы на телефоне и избранное в сервисах останутся на месте.") },
+            title = { Text(appText(R.string.msg_delete_243, pl.title)) },
+            text = { Text(appText(R.string.msg_only_the_playlist_will_be_deleted)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -244,24 +248,14 @@ internal fun ColumnScope.PlaylistsView(
                         onDeletePlaylist(pl.id)
                     }
                 ) {
-                    Text("Удалить", color = alertInk)
+                    Text(appText(R.string.msg_delete), color = alertInk)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("Отмена") }
+                TextButton(onClick = { deleteTarget = null }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
 }
 
-internal fun trackCountLabel(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    val word = when {
-        mod100 in 11..14 -> "треков"
-        mod10 == 1 -> "трек"
-        mod10 in 2..4 -> "трека"
-        else -> "треков"
-    }
-    return "$count $word"
-}
+internal fun trackCountLabel(count: Int): String = appCount(R.plurals.count_tracks, count)

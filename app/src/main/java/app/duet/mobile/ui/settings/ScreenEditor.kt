@@ -1,5 +1,6 @@
 package app.duet.mobile.ui.settings
 
+
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
@@ -208,15 +209,16 @@ internal fun ScreenEditor(
                                         val label = stringResource(entry.titleId)
                                         val synonyms = when(entry) {
                                             SettingsSection.ACCOUNTS -> "вход яндекс vk yandex login"
+                                            SettingsSection.STATS -> "прослушивания история время топ исполнители песни статистика listening stats artists tracks history"
                                             SettingsSection.OFFLINE -> "загрузки файлы папки offline downloads files"
                                             SettingsSection.APPEARANCE -> "тема язык дизайн language theme"
                                             else -> entry.name
                                         }
                                         for (card in settingCards.filter { it.section == entry }) {
-                                            if (settingsMatch(query,card.title,card.aliases)) {
-                                                val english = androidx.compose.ui.platform.LocalResources.current.configuration.locales[0].language == "en"
-                                                ResultRow(label + " · " + if (english) card.aliases.substringBefore('|') else card.title) {
-                                                    global(entry,card.title)
+                                            val title = stringResource(card.titleId)
+                                            if (settingsMatch(query, title, other.getString(card.titleId), card.aliases)) {
+                                                ResultRow("$label · $title") {
+                                                    global(entry, title)
                                                 }
                                                 found = true
                                             }
@@ -375,22 +377,23 @@ internal fun OrderEditor(set: ControlSet, update: ((ControlOrder) -> Unit)? = nu
     }
 }
 
-private data class SettingCard(val section: SettingsSection, val title: String, val aliases: String)
+private data class SettingCard(val section: SettingsSection, val titleId: Int, val aliases: String)
 private val settingCards = listOf(
-    SettingCard(SettingsSection.APP, "Поведение и интерфейс", "Interface|startup tab notifications запуск старт вкладка уведомления"),
-    SettingCard(SettingsSection.APP, "Жесты и свайпы", "Gestures|swipe обложка"),
-    SettingCard(SettingsSection.APP, "Расцензуривание Яндекса", "Yandex explicit tracks|uncensor"),
-    SettingCard(SettingsSection.APP, "Синхронизация", "Sync|refresh обновление"),
-    SettingCard(SettingsSection.APP, "Память и кэш", "Cache|memory"),
-    SettingCard(SettingsSection.APP, "Обновления и о приложении", "App updates|version версия"),
-    SettingCard(SettingsSection.PLAYBACK, "Качество звука", "Audio quality|bitrate битрейт"),
-    SettingCard(SettingsSection.PLAYBACK, "Выравнивание громкости", "Volume leveling|normalize громкость"),
-    SettingCard(SettingsSection.PLAYBACK, "Эквалайзер (5 полос)", "Equalizer|eq"),
-    SettingCard(SettingsSection.PLAYBACK, "Переходы и скорость", "Playback speed|transition fade плавный"),
-    SettingCard(SettingsSection.PLAYBACK, "Текст песни", "Lyrics|scroll автопрокрутка"),
-    SettingCard(SettingsSection.PLAYBACK, "Поведение", "Behavior|repeat autoplay повтор автоплей"),
-    SettingCard(SettingsSection.DIAGNOSTICS, "Живая диагностика звука", "Audio diagnostics"),
-    SettingCard(SettingsSection.DIAGNOSTICS, "Хранилища и кэши", "Storage"),
-    SettingCard(SettingsSection.DIAGNOSTICS, "Тестовый звук", "Test sound"),
-    SettingCard(SettingsSection.DIAGNOSTICS, "Журнал и баг-репорт", "Log and report"),
+    SettingCard(SettingsSection.APP, R.string.msg_interface, "Interface|startup tab notifications запуск старт вкладка уведомления"),
+    SettingCard(SettingsSection.APP, R.string.msg_gestures, "Gestures|swipe обложка"),
+    SettingCard(SettingsSection.APP, R.string.msg_uncensored_yandex_tracks, "Yandex explicit tracks|uncensor"),
+    SettingCard(SettingsSection.APP, R.string.msg_sync, "Sync|refresh обновление"),
+    SettingCard(SettingsSection.APP, R.string.msg_storage_and_cache, "Cache|memory"),
+    SettingCard(SettingsSection.APP, R.string.msg_updates_and_about, "App updates|version версия"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_audio_quality, "Audio quality|bitrate битрейт"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_volume_leveling, "Volume leveling|normalize громкость"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_5_band_equalizer, "Equalizer|eq"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_transitions_and_speed, "Playback speed|transition fade плавный"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_lyrics_149, "Lyrics|scroll автопрокрутка"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_track_radio_source, "Track radio source|рекомендации волна по песне яндекс vk yandex wave"),
+    SettingCard(SettingsSection.PLAYBACK, R.string.msg_behavior, "Behavior|repeat autoplay повтор автоплей"),
+    SettingCard(SettingsSection.DIAGNOSTICS, R.string.msg_live_audio_diagnostics, "Audio diagnostics"),
+    SettingCard(SettingsSection.DIAGNOSTICS, R.string.msg_storage_and_caches, "Storage"),
+    SettingCard(SettingsSection.DIAGNOSTICS, R.string.msg_test_audio, "Test sound"),
+    SettingCard(SettingsSection.DIAGNOSTICS, R.string.msg_log_and_bug_report, "Log and report"),
 )

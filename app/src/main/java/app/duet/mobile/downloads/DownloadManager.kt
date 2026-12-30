@@ -1,5 +1,8 @@
 package app.duet.mobile.downloads
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
@@ -46,6 +49,19 @@ internal const val DOWNLOAD_STATUS_QUEUED = "QUEUED"
 internal const val DOWNLOAD_STATUS_DOWNLOADING = "DOWNLOADING"
 internal const val DOWNLOAD_STATUS_DONE = "DONE"
 internal const val DOWNLOAD_STATUS_FAILED = "FAILED"
+
+// Persist a reason, not the current UI language. Recognize descriptions written
+// by previous versions without changing existing rows or external messages.
+internal fun downloadFailureText(reason: String?): String = when (reason) {
+    "CLOSED", "Прервано при закрытии" -> appText(R.string.msg_interrupted_when_the_app_closed)
+    "MISSING", "Файл удалён с устройства" -> appText(R.string.msg_file_removed_from_device)
+    "UNKNOWN_SERVICE", "Неизвестный сервис" -> appText(R.string.msg_unknown_service)
+    "INTERRUPTED", "Загрузка прервана" -> appText(R.string.msg_download_interrupted)
+    "DOWNLOAD_FAILED", "Ошибка скачивания" -> appText(R.string.msg_download_failed_622)
+    "DELETE_FAILED", "Не удалось удалить файл. Повторите удаление." ->
+        appText(R.string.msg_couldn_t_delete_the_file_try)
+    else -> reason ?: appText(R.string.msg_download_failed)
+}
 
 internal class DownloadIndex(val items: List<DownloadedTrackRow> = emptyList()) {
     val doneItems: List<DownloadedTrackRow> = items.filter { it.status == DOWNLOAD_STATUS_DONE }
@@ -152,7 +168,7 @@ internal object DownloadManager {
         }
         scope.launch {
             combine(NetworkMonitor.status, AppSettingsStore.state, AppSettingsStore.loaded) { net, settings, loaded ->
-                loaded && (!settings.downloadWifiOnly || net.isWifi)
+                loaded && !settings.offlineMode && (!settings.downloadWifiOnly || net.isWifi)
             }.distinctUntilChanged().collect { allowed ->
                 command {
                     waitingWifiFlag = !allowed
@@ -252,15 +268,21 @@ internal object DownloadManager {
         withContext(Dispatchers.Main) { onDone(ok) }
     }
 
-    fun remove(trackKey: String, onDone: (Boolean) -> Unit = {}) = removeMatching(trackKey, onDone)
-    fun removeAll(onDone: (Boolean) -> Unit = {}) = removeMatching(null, onDone)
+    fun remove(trackKey: String, confirmedUri: String?, onDone: (Boolean) -> Unit) =
+        removeMatching(trackKey, confirmedUri, onDone)
+    fun removeAll(onDone: (Boolean) -> Unit = {}) = removeMatching(null, null, onDone)
 
-    private fun removeMatching(key: String?, onDone: (Boolean) -> Unit) = command {
+    private fun removeMatching(key: String?, confirmedUri: String?, onDone: (Boolean) -> Unit) = command {
         val ok = runCatching {
             stopJobs(key)
             val d = checkNotNull(dao)
             val ctx = checkNotNull(appContext)
             val rows = if (key == null) d.getAll() else listOfNotNull(d.findByTrackKey(key))
+            // The transfer may have completed while a cancel tap waited in the command queue.
+            if (key != null && rows.singleOrNull()?.let { !allowsRemoval(it.status, it.fileUri, confirmedUri) } != false) {
+                withContext(Dispatchers.Main) { onDone(false) }
+                return@command
+            }
             var success = true
             for (row in rows) {
                 if (DuetStorage.deleteAudioFile(ctx, row.fileUri) &&
@@ -379,6 +401,7 @@ internal object DownloadManager {
     private fun maybePump() {
         val d = dao ?: return
         if (pausedFlag || !_indexReady.value || !AppSettingsStore.loaded.value || waitingWifiFlag) return
+        if (AppSettingsStore.state.value.offlineMode) return
         if (AppSettingsStore.state.value.downloadWifiOnly && !NetworkMonitor.status.value.isWifi) return
         val slots = MAX_CONCURRENCY - activeJobs.size
         if (slots <= 0) return
@@ -390,7 +413,7 @@ internal object DownloadManager {
         try {
             if (activeJobs.isEmpty() && !ensureForegroundService()) {
                 pausedFlag = true
-                pauseReason = "Android запретил фоновую загрузку. Откройте Дуэт и нажмите «Продолжить»."
+                pauseReason = appText(R.string.msg_android_blocked_background_downloads_open_duet)
                 return
             }
             for (row in queued) {
@@ -417,7 +440,7 @@ internal object DownloadManager {
     private suspend fun runOne(row: DownloadedTrackRow, d: DownloadDao) {
         val ctx = appContext ?: return
         val service = runCatching { Source.valueOf(row.service) }.getOrNull() ?: run {
-            runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Неизвестный сервис") }
+            runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "UNKNOWN_SERVICE") }
             return
         }
         val worker = currentCoroutineContext()
@@ -427,7 +450,7 @@ internal object DownloadManager {
         var savedLyrics: String? = null
         try {
             if (!DuetStorage.hasEnoughStorage(ctx)) {
-                throw IOException("Недостаточно свободного места (< 150 МБ)")
+                throw IOException(appText(R.string.msg_not_enough_space_under_150_mb))
             }
             progressMap[row.trackKey] = 0f
             publish()
@@ -516,11 +539,11 @@ internal object DownloadManager {
             publishedUri = null
             DiagnosticsLog.record("DOWNLOAD", "Completed ${service.name} (${published.sizeBytes / 1024} KB)")
         } catch (e: CancellationException) {
-            if (worker.isActive) runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "Загрузка прервана") }
+            if (worker.isActive) runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, "INTERRUPTED") }
             throw e
         } catch (e: Exception) {
             worker.ensureActive()
-            val msg = "Ошибка скачивания"
+            val msg = "DOWNLOAD_FAILED"
             DiagnosticsLog.record("DOWNLOAD", "Failed ${service.name}: $msg")
             runCatching { d.updateStatus(row.trackKey, DOWNLOAD_STATUS_FAILED, msg) }
         } finally {
@@ -528,7 +551,7 @@ internal object DownloadManager {
                 if (!DuetStorage.deleteAudioFile(ctx, uri)) {
                     // Keep the location so removal can be retried if the provider refuses cleanup.
                     runCatching { d.upsert(row.copy(fileUri = uri, status = DOWNLOAD_STATUS_FAILED,
-                        error = "Не удалось удалить файл. Повторите удаление.")) }
+                        error = "DELETE_FAILED")) }
                 }
                 DuetStorage.deleteLocalAuxFile(savedCover)
                 DuetStorage.deleteLocalAuxFile(savedLyrics)
@@ -545,8 +568,8 @@ internal object DownloadManager {
     ): String {
         var currentUrl = url
         for (hop in 0..4) {
-            if (isCancelled()) throw CancellationException("Загрузка отменена")
-            if (!currentUrl.startsWith("https://", true)) throw IOException("Требуется HTTPS")
+            if (isCancelled()) throw CancellationException(appText(R.string.msg_download_canceled))
+            if (!currentUrl.startsWith("https://", true)) throw IOException(appText(R.string.msg_https_required))
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection)
             var nextUrl: String? = null
             try {
@@ -558,7 +581,7 @@ internal object DownloadManager {
                 conn.setRequestProperty("User-Agent", VkHlsDownloader.USER_AGENT)
                 val code = conn.responseCode
                 if (code in setOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location") ?: throw IOException("Пустой редирект ($code)")
+                    val loc = conn.getHeaderField("Location") ?: throw IOException(appText(R.string.msg_empty_redirect, code))
                     nextUrl = URI(currentUrl).resolve(loc).toASCIIString()
                 } else if (code == 200 && conn.getHeaderField("Content-Range") == null) {
                     val contentType = conn.contentType.orEmpty().lowercase()
@@ -574,7 +597,7 @@ internal object DownloadManager {
                         BufferedOutputStream(FileOutputStream(targetFile), 32_768).use { out ->
                             val buf = ByteArray(16_384)
                             while (true) {
-                                if (isCancelled()) throw CancellationException("Загрузка отменена")
+                                if (isCancelled()) throw CancellationException(appText(R.string.msg_download_canceled))
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -586,14 +609,14 @@ internal object DownloadManager {
                     app.duet.mobile.core.requireCompleteBody(total, received)
                     return ext
                 } else {
-                    throw IOException("Сервер ответил $code")
+                    throw IOException(appText(R.string.msg_server_response, code))
                 }
             } finally {
                 conn.disconnect()
             }
-            currentUrl = nextUrl ?: throw IOException("Ошибка редиректа")
+            currentUrl = nextUrl ?: throw IOException(appText(R.string.msg_redirect_failed))
         }
-        throw IOException("Слишком много редиректов")
+        throw IOException(appText(R.string.msg_too_many_redirects))
     }
 
     private fun pruneMissingFilesInternal() {
@@ -615,3 +638,6 @@ internal object DownloadManager {
         }.getOrDefault(false)
     }
 }
+
+internal fun allowsRemoval(status: String, uri: String, confirmedUri: String?): Boolean =
+    if (status == DOWNLOAD_STATUS_DONE || uri.isNotBlank()) confirmedUri == uri else confirmedUri == null

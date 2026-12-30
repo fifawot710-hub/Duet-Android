@@ -21,7 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class Stage5FeatureTest {
+class Stage5FeatureTest : app.duet.mobile.LocalizedTest() {
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun favoritesRequireExactIdentityOrConfirmedVkCopy() {

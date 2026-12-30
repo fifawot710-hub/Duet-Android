@@ -1,5 +1,7 @@
 package app.duet.mobile.downloads
 
+import app.duet.mobile.appText
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -55,7 +57,7 @@ class DownloadService : Service() {
                 startForeground(NOTIFICATION_ID, initial)
             }
         } catch (_: RuntimeException) {
-            DownloadManager.pauseWithReason("Android не разрешил загрузку в фоне. Повторите из приложения.")
+            DownloadManager.pauseWithReason(appText(R.string.msg_android_blocked_background_downloads_try_again))
             stopSelf()
             return START_NOT_STICKY
         }
@@ -77,7 +79,7 @@ class DownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        DownloadManager.pauseWithReason("Истекло время фоновой загрузки. Продолжите в приложении.")
+        DownloadManager.pauseWithReason(appText(R.string.msg_background_download_timed_out_resume_in))
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -94,10 +96,10 @@ class DownloadService : Service() {
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Загрузки музыки",
+            appText(R.string.msg_music_downloads),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Прогресс скачивания треков в оффлайн (Music/Duet)"
+            description = appText(R.string.msg_offline_download_progress_music_duet)
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -128,15 +130,18 @@ class DownloadService : Service() {
 
         val current = snap.activeItems.firstOrNull { it.status == DOWNLOAD_STATUS_DOWNLOADING }
         val pct = current?.let { ((snap.progressByTrackKey[it.trackKey] ?: 0f) * 100f).toInt().coerceIn(0, 100) } ?: 0
+        val manualOffline = app.duet.mobile.settings.AppSettingsStore.state.value.offlineMode
         val title = when {
-            snap.waitingForWifi -> "Ожидание Wi-Fi · осталось ${snap.activeCount}"
-            current != null -> "Скачивание (${snap.activeCount} ост.): ${current.title}"
-            else -> "Подготовка загрузок (${snap.activeCount})"
+            manualOffline -> appText(R.string.msg_queued_paused, snap.activeCount)
+            snap.waitingForWifi -> appText(R.string.msg_waiting_for_wi_fi_left, snap.activeCount)
+            current != null -> appText(R.string.msg_downloading_left, snap.activeCount, current.title)
+            else -> appText(R.string.msg_preparing_downloads, snap.activeCount)
         }
         val subtitle = when {
-            snap.waitingForWifi -> "Загрузки продолжатся автоматически по Wi-Fi"
+            manualOffline -> appText(R.string.msg_offline_mode)
+            snap.waitingForWifi -> appText(R.string.msg_downloads_will_resume_automatically_on_wi)
             current != null && current.artist.isNotBlank() -> current.artist
-            else -> "Сохранение в Music/Duet"
+            else -> appText(R.string.msg_saving_to_music_duet)
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -147,8 +152,8 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(contentPending)
             .setProgress(100, pct, snap.waitingForWifi || current == null)
-            .addAction(0, "Пауза", pausePending)
-            .addAction(0, "Отмена", cancelPending)
+            .addAction(0, appText(R.string.msg_pause), pausePending)
+            .addAction(0, appText(R.string.msg_cancel), cancelPending)
             .build()
     }
 

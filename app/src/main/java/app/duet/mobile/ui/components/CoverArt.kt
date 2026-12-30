@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -78,7 +81,7 @@ internal fun CoverArt(
                     Text(
                         when (source) {
                             Source.VK -> "VK"
-                            Source.YANDEX -> "Я"
+                            Source.YANDEX -> appText(R.string.msg_yandex_initial)
                             Source.LOCAL -> "♫"
                         },
                         color = source.tint,
@@ -91,7 +94,7 @@ internal fun CoverArt(
         } else {
             val badgeText = when (source) {
                 Source.VK -> "VK"
-                Source.YANDEX -> "Я"
+                Source.YANDEX -> appText(R.string.msg_yandex_initial)
                 Source.LOCAL -> "♫"
                 null -> "♪"
             }

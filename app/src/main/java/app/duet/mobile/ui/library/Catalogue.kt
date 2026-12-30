@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.library
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import androidx.compose.ui.semantics.*
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.*
@@ -141,13 +144,13 @@ internal fun ColumnScope.Catalogue(
                     Box(Modifier.offset(x = (-10).dp).size(30.dp).background(blue.copy(alpha = 0.92f), CircleShape))
                 }
                 Text(
-                    text = "Добро пожаловать в Дуэт",
+                    text = appText(R.string.msg_welcome_to_duet),
                     color = ink,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Яндекс Музыка, VK Музыка и локальные файлы телефона в одном плеере — общая очередь, перемешивание, оффлайн-загрузки и «Моя волна».",
+                    text = appText(R.string.msg_play_yandex_music_vk_music_and),
                     color = sub,
                     fontSize = 14.sp,
                     lineHeight = 20.sp
@@ -158,7 +161,7 @@ internal fun ColumnScope.Catalogue(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp)
                 ) {
-                    Text("Подключить аккаунты", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(appText(R.string.msg_connect_accounts), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 }
                 OutlinedButton(
                     onClick = onOpenOfflineSettings,
@@ -167,7 +170,7 @@ internal fun ColumnScope.Catalogue(
                 ) {
                     Icon(PlayerIcons.Folder, null, tint = mint, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Добавить локальные папки", color = mint, fontWeight = FontWeight.Medium)
+                    Text(appText(R.string.msg_add_local_folders), color = mint, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -193,10 +196,10 @@ internal fun ColumnScope.Catalogue(
         leadingIcon = { Icon(Icons.Default.Search, null) },
         trailingIcon = {
             if (query.isNotEmpty()) IconButton({ onQuery(""); reset() }) {
-                Icon(Icons.Default.Close, "Очистить")
+                Icon(Icons.Default.Close, appText(R.string.msg_clear))
             }
         },
-        placeholder = { Text("Трек или исполнитель", color = sub) }, shape = rounded,
+        placeholder = { Text(appText(R.string.msg_track_or_artist), color = sub) }, shape = rounded,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
         colors = TextFieldDefaults.colors(
@@ -214,7 +217,7 @@ internal fun ColumnScope.Catalogue(
                 onValueChangeFinished = {
                     dragging?.let { scope.launch { state.scrollToItem(it.toInt()) } }
                     dragging = null
-                }, modifier = Modifier.weight(1f).semantics { contentDescription = "Быстрая прокрутка" })
+                }, modifier = Modifier.weight(1f).semantics { contentDescription = appText(R.string.msg_fast_scroll) })
         }
     }
     val showLocalChip = hasLocalFolders || (library.counts[Source.LOCAL] ?: 0) > 0 || filter == Source.LOCAL
@@ -240,7 +243,7 @@ internal fun ColumnScope.Catalogue(
                 FilterChip(
                     selected = s == filter,
                     onClick = { onFilter(s); reset(); focus.clearFocus() },
-                    label = { Text((s?.label ?: "Все") + "  " + count, color = if (filter == s) paper else color) },
+                    label = { Text((s?.label ?: appText(R.string.msg_all)) + "  " + count, color = if (filter == s) paper else color) },
                     shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = color)
                 )
@@ -252,7 +255,7 @@ internal fun ColumnScope.Catalogue(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier.heightIn(min = 40.dp)
             ) {
-                Icon(PlayerIcons.Sort, contentDescription = "Сортировка", tint = sky, modifier = Modifier.size(18.dp))
+                Icon(PlayerIcons.Sort, contentDescription = appText(R.string.msg_sort), tint = sky, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(librarySort.shortLabel, color = sky, fontSize = 12.sp, maxLines = 1)
             }
@@ -278,7 +281,7 @@ internal fun ColumnScope.Catalogue(
     }
     if (hiddenDuplicatesCount > 0) {
         Text(
-            text = "Скрыто дубликатов: $hiddenDuplicatesCount",
+            text = appText(R.string.msg_duplicates_hidden, hiddenDuplicatesCount),
             color = sub,
             fontSize = 11.sp,
             modifier = Modifier.padding(bottom = 4.dp)
@@ -330,7 +333,7 @@ internal fun ColumnScope.Catalogue(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Вперемешку",
+                    text = appText(R.string.msg_shuffle),
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp
                 )
@@ -361,7 +364,7 @@ internal fun ColumnScope.Catalogue(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text("Скачать", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text(appText(R.string.msg_download), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
         }
@@ -370,11 +373,10 @@ internal fun ColumnScope.Catalogue(
     if (confirmBatchDownload) {
         AlertDialog(
             onDismissRequest = { confirmBatchDownload = false },
-            title = { Text("Скачать ${trackCountLabel(downloadableResults.size)}?") },
+            title = { Text(appText(R.string.msg_download_12, trackCountLabel(downloadableResults.size))) },
             text = {
                 Text(
-                    "Треки будут сохраняться в папку Music/Duet спокойно, по 2 одновременно. " +
-                        "В любой момент можно поставить на паузу или отменить в «Настройках → Загрузки и оффлайн»."
+                    appText(R.string.msg_save_two)
                 )
             },
             confirmButton = {
@@ -384,18 +386,18 @@ internal fun ColumnScope.Catalogue(
                         onDownloadTracks(downloadableResults)
                     }
                 ) {
-                    Text("Скачать", color = mint, fontWeight = FontWeight.SemiBold)
+                    Text(appText(R.string.msg_download), color = mint, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmBatchDownload = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmBatchDownload = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
 
     if (results.isEmpty() && library.tracks.isNotEmpty()) {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Text("Ничего не найдено", Modifier.padding(top = 20.dp))
+            Text(appText(R.string.msg_no_results), Modifier.padding(top = 20.dp))
         }
     } else if (results.isEmpty() && offlineActive) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
@@ -403,7 +405,7 @@ internal fun ColumnScope.Catalogue(
                 onClick = onOpenOfflineSettings,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                Text("Открыть «Загрузки и оффлайн»", color = mint)
+                Text(appText(R.string.msg_open_downloads_offline), color = mint)
             }
         }
     } else {
@@ -464,7 +466,7 @@ internal fun ColumnScope.Catalogue(
                             cornerRadius = 12.dp,
                             enabled = playable || canRescue,
                             showSourceBadge = screens[ScreenOpt.SOURCE] == 0,
-                            label = if (!playable) "Недоступен: ${track.title}" else null
+                            label = if (!playable) appText(R.string.msg_unavailable, track.title) else null
                         )
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             val titlePrefix = when {
@@ -488,11 +490,11 @@ internal fun ColumnScope.Catalogue(
                             val subText = when {
                                 canRescue -> listOfNotNull(
                                     track.artist.ifBlank { null },
-                                    "Найти в ${otherService.label}"
+                                    appText(R.string.msg_find_on, otherService.label)
                                 ).joinToString(" · ")
-                                !playable -> listOfNotNull(track.artist.ifBlank { null }, "Недоступен").joinToString(" · ")
+                                !playable -> listOfNotNull(track.artist.ifBlank { null }, appText(R.string.msg_unavailable_20)).joinToString(" · ")
                                 isCurrent -> listOfNotNull(
-                                    if (isPlaying) "Играет" else "На паузе",
+                                    if (isPlaying) appText(R.string.msg_playing) else appText(R.string.msg_paused),
                                     track.artist.ifBlank { null }
                                 ).joinToString(" · ")
                                 else -> track.artist
@@ -513,7 +515,7 @@ internal fun ColumnScope.Catalogue(
                         if (isDownloaded) {
                             Icon(
                                 imageVector = PlayerIcons.DownloadDone,
-                                contentDescription = "Скачан оффлайн",
+                                contentDescription = appText(R.string.msg_downloaded),
                                 tint = mint,
                                 modifier = Modifier.padding(end = 6.dp).size(16.dp)
                             )
@@ -535,60 +537,60 @@ internal fun ColumnScope.Catalogue(
                                 onClick = { focus.clearFocus(); menuOpen = true },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Default.MoreVert, "Действия с треком: ${track.title}", tint = sub)
+                                Icon(Icons.Default.MoreVert, appText(R.string.msg_track_actions, track.title), tint = sub)
                             }
                             ActionSheet(expanded = menuOpen, startExpanded = true, onDismissRequest = { menuOpen = false }) {
                                 if (canQueue) {
-                                    TrackActionItem(MusicSymbol.PLAY_NEXT, "Играть следующим",
+                                    TrackActionItem(MusicSymbol.PLAY_NEXT, appText(R.string.msg_play_next),
                                         onClick = { menuOpen = false; playNext(track) }
                                     )
-                                    TrackActionItem(MusicSymbol.APPEND, "Добавить в конец очереди",
+                                    TrackActionItem(MusicSymbol.APPEND, appText(R.string.msg_add_to_end_of_queue),
                                         onClick = { menuOpen = false; addToEnd(track) }
                                     )
                                     if (!offlineActive && (track.source in connected || (track.source == Source.LOCAL && connected.isNotEmpty()))) {
-                                        TrackActionItem(MusicSymbol.WAVE, "Волна по треку",
+                                        TrackActionItem(MusicSymbol.WAVE, appText(R.string.msg_track_radio),
                                             onClick = { menuOpen = false; onStartTrackWave(track) }
                                         )
                                     }
                                 } else if (canRescue) {
-                                    TrackActionItem(MusicSymbol.FIND, "Найти и играть из ${otherService.label}",
+                                    TrackActionItem(MusicSymbol.FIND, appText(R.string.msg_find_and_play_on, otherService.label),
                                         onClick = { menuOpen = false; onRescueTrack(track) }
                                     )
                                 }
-                                TrackActionItem(MusicSymbol.PLAYLIST, "Добавить в плейлист…",
+                                TrackActionItem(MusicSymbol.PLAYLIST, appText(R.string.msg_add_to_playlist),
                                     onClick = { menuOpen = false; onAddToPlaylist(track) }
                                 )
                                 if (track.artist.isNotBlank()) {
-                                    TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                    TrackActionItem(MusicSymbol.ARTIST, appText(R.string.msg_go_to_artist),
                                         onClick = { menuOpen = false; onOpenArtist(track) }
                                     )
                                 }
                                 if (!offlineActive && track.source.isOnlineService && track.source in connected) {
-                                    TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                    TrackActionItem(MusicSymbol.ALBUM, appText(R.string.msg_open_album),
                                         onClick = { menuOpen = false; onOpenAlbum(track) }
                                     )
                                 }
                                 if (track.source.isOnlineService && playable) {
                                     if (isDownloaded || isDownloading) {
-                                        TrackActionItem(MusicSymbol.DELETE, "Удалить из загрузок",
+                                        TrackActionItem(MusicSymbol.DELETE, appText(R.string.msg_remove_download),
                                             onClick = { menuOpen = false; onRemoveDownload(track) }
                                         )
                                     } else if (!offlineActive && track.source in connected) {
-                                        TrackActionItem(MusicSymbol.DOWNLOAD, "Скачать",
+                                        TrackActionItem(MusicSymbol.DOWNLOAD, appText(R.string.msg_download),
                                             onClick = { menuOpen = false; onDownloadTracks(listOf(track)) }
                                         )
                                     }
                                 }
-                                TrackActionItem(MusicSymbol.SHARE, "Поделиться",
+                                TrackActionItem(MusicSymbol.SHARE, appText(R.string.msg_share),
                                     onClick = { menuOpen = false; context.shareTrack(track) }
                                 )
                                 if (track.source.isOnlineService) {
                                     TrackActionItem(MusicSymbol.EXTERNAL,
-                                        if (track.source == Source.YANDEX) "Открыть в Яндекс Музыке" else "Открыть в VK",
+                                        if (track.source == Source.YANDEX) appText(R.string.msg_open_in_yandex_music) else appText(R.string.msg_open_in_vk),
                                         onClick = { menuOpen = false; context.openTrack(track) }
                                     )
                                     if (!offlineActive && track.source in connected) {
-                                        TrackActionItem(MusicSymbol.UNLIKE, "Убрать из избранного",
+                                        TrackActionItem(MusicSymbol.UNLIKE, appText(R.string.msg_remove_from_favorites),
                                             onClick = { menuOpen = false; unlike(track) }
                                         )
                                     }

@@ -13,7 +13,7 @@ import java.net.URLDecoder
 import org.junit.Assert.*
 import org.junit.Test
 
-class YandexOAuthTest {
+class YandexOAuthTest : app.duet.mobile.LocalizedTest() {
     private fun params(form: String) = form.split('&').associate {
         it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='),"UTF-8")
     }

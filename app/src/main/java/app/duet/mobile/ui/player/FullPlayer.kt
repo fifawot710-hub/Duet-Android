@@ -1,5 +1,7 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.appText
+
 import app.duet.mobile.settings.*
 import app.duet.mobile.ui.settings.sampleType
 import app.duet.mobile.ui.settings.sampleMarquee
@@ -159,15 +161,15 @@ internal fun FullPlayer(
     if (sleepDialogOpen && player != null) {
         AlertDialog(
             onDismissRequest = { sleepDialogOpen = false },
-            title = { Text("Таймер сна") },
+            title = { Text(appText(R.string.msg_sleep_timer)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(
-                        "Выключить таймер" to PlaybackCommands.sleepBundle(minutes = 0, afterTrack = false),
-                        "Через 15 минут" to PlaybackCommands.sleepBundle(minutes = 15),
-                        "Через 30 минут" to PlaybackCommands.sleepBundle(minutes = 30),
-                        "Через 60 минут" to PlaybackCommands.sleepBundle(minutes = 60),
-                        "После текущего трека" to PlaybackCommands.sleepBundle(afterTrack = true)
+                        appText(R.string.msg_turn_off_timer) to PlaybackCommands.sleepBundle(minutes = 0, afterTrack = false),
+                        appText(R.string.msg_in_15_minutes) to PlaybackCommands.sleepBundle(minutes = 15),
+                        appText(R.string.msg_in_30_minutes) to PlaybackCommands.sleepBundle(minutes = 30),
+                        appText(R.string.msg_in_60_minutes) to PlaybackCommands.sleepBundle(minutes = 60),
+                        appText(R.string.msg_after_this_track) to PlaybackCommands.sleepBundle(afterTrack = true)
                     ).forEach { (label, args) ->
                         TextButton(
                             onClick = {
@@ -182,7 +184,7 @@ internal fun FullPlayer(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { sleepDialogOpen = false }) { Text("Закрыть") }
+                TextButton(onClick = { sleepDialogOpen = false }) { Text(appText(R.string.msg_close)) }
             }
         )
     }
@@ -246,14 +248,14 @@ internal fun FullPlayer(
                                     onClick = onCollapse,
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    MusicIcon(MusicSymbol.COLLAPSE, "Свернуть плеер")
+                                    MusicIcon(MusicSymbol.COLLAPSE, appText(R.string.msg_collapse_player))
                                 }
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = state.currentService?.label ?: "Дуэт",
+                                        text = state.currentService?.label ?: appText(R.string.app_name),
                                         color = ink,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
@@ -261,7 +263,7 @@ internal fun FullPlayer(
                                     )
                                     if (state.index in state.items.indices) {
                                         Text(
-                                            text = "${state.index + 1} из ${state.items.size}",
+                                            text = appText(R.string.msg_queue_position, state.index + 1, state.items.size),
                                             color = sub,
                                             fontSize = 12.sp,
                                             maxLines = 1
@@ -272,7 +274,7 @@ internal fun FullPlayer(
                                     onClick = { queueOpen = true },
                                     modifier = Modifier.size(48.dp)
                                 ) {
-                                    MusicIcon(MusicSymbol.QUEUE, "Открыть очередь")
+                                    MusicIcon(MusicSymbol.QUEUE, appText(R.string.msg_open_queue))
                                 }
                             }
                         }
@@ -356,7 +358,7 @@ internal fun FullPlayer(
                             // Track title & tappable artist (opens artist across services)
                             Column(Modifier.fillMaxWidth()) {
                                 Text(
-                                    text = state.currentTitle.ifBlank { "Без названия" },
+                                    text = state.currentTitle.ifBlank { appText(R.string.msg_untitled) },
                                     color = ink,
                                     style = design.sampleType(design[Param.HEADING],Param.TITLEFONT,true),
                                     modifier = Modifier.sampleMarquee(design),
@@ -384,7 +386,7 @@ internal fun FullPlayer(
                                 if (!free) state.rescuedFrom?.let { rescued ->
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        text = "Спасён автоподменой · играет из ${rescued.label}",
+                                        text = appText(R.string.msg_automatic_fallback_playing_from, rescued.label),
                                         color = gold,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
@@ -420,7 +422,7 @@ internal fun FullPlayer(
                                             )
                                         ) {
                                             MusicIcon(MusicSymbol.SHUFFLE,
-                                                if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено",
+                                                if (state.shuffleEnabled) appText(R.string.msg_shuffle_on) else appText(R.string.msg_shuffle_off),
                                                 if (state.shuffleEnabled) sky else sub, state.shuffleEnabled)
                                         }
                                         if (size == null) Box(
@@ -438,7 +440,7 @@ internal fun FullPlayer(
                                         onClick = { skipToPrevious(player) },
                                         modifier = Modifier.size((size ?: 52).dp)
                                     ) {
-                                        MusicIcon(MusicSymbol.PREVIOUS, "Предыдущий трек")
+                                        MusicIcon(MusicSymbol.PREVIOUS, appText(R.string.msg_previous_track))
                                     }
                                 }
                                 2 -> {
@@ -446,13 +448,13 @@ internal fun FullPlayer(
                                         onClick = { togglePlayPause(player) },
                                         modifier = Modifier
                                             .size((size ?: 68).dp)
-                                            .semantics { contentDescription = if (state.playing) "Пауза" else "Играть" },
+                                            .semantics { contentDescription = if (state.showPause) appText(R.string.msg_pause) else appText(R.string.msg_play_135) },
                                         colors = IconButtonDefaults.filledIconButtonColors(
                                             containerColor = LocalDuetColors.current.accent,
                                             contentColor = LocalDuetColors.current.onAccent
                                         )
                                     ) {
-                                        MusicIcon(if (state.playing) MusicSymbol.PAUSE else MusicSymbol.PLAY, tint = LocalDuetColors.current.onAccent, active = true)
+                                        MusicIcon(if (state.showPause) MusicSymbol.PAUSE else MusicSymbol.PLAY, tint = LocalDuetColors.current.onAccent, active = true)
                                     }
                                 }
                                 3 -> {
@@ -461,15 +463,15 @@ internal fun FullPlayer(
                                         enabled = state.canNext,
                                         modifier = Modifier.size((size ?: 52).dp)
                                     ) {
-                                        MusicIcon(MusicSymbol.PLAY_NEXT, "Следующий трек", if (state.canNext) ink else sub.copy(alpha = .4f))
+                                        MusicIcon(MusicSymbol.PLAY_NEXT, appText(R.string.msg_next_track), if (state.canNext) ink else sub.copy(alpha = .4f))
                                     }
                                 }
                                 4 -> {
                                     val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
                                     val repeatDesc = when (state.repeatMode) {
-                                        Player.REPEAT_MODE_ALL -> "Повтор очереди"
-                                        Player.REPEAT_MODE_ONE -> "Повтор одного трека"
-                                        else -> "Повтор выключен"
+                                        Player.REPEAT_MODE_ALL -> appText(R.string.msg_repeat_queue)
+                                        Player.REPEAT_MODE_ONE -> appText(R.string.msg_repeat_track)
+                                        else -> appText(R.string.msg_repeat_off)
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         PlayerButton(
@@ -528,7 +530,7 @@ internal fun FullPlayer(
                                     MusicIcon(MusicSymbol.LYRICS, tint = sky, size = 24)
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "Текст",
+                                        text = appText(R.string.msg_lyrics),
                                         color = ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -538,9 +540,9 @@ internal fun FullPlayer(
 
                                 val sleepActive = state.sleepAfterTrack || state.sleepRemainingMs > 0L
                                 val sleepText = when {
-                                    state.sleepAfterTrack -> "После"
+                                    state.sleepAfterTrack -> appText(R.string.msg_after)
                                     state.sleepRemainingMs > 0L -> clock(state.sleepRemainingMs)
-                                    else -> "Таймер"
+                                    else -> appText(R.string.msg_timer)
                                 }
                                 if (currentTrack == null || 8 !in screens[ControlSet.TOOLS].shown) OutlinedButton(
                                     onClick = { sleepDialogOpen = true },
@@ -574,7 +576,7 @@ internal fun FullPlayer(
                                     MusicIcon(MusicSymbol.QUEUE, tint = sky, size = 24)
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "Очередь · ${state.items.size}",
+                                        text = appText(R.string.msg_queue, state.items.size),
                                         color = ink,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -631,9 +633,9 @@ internal fun FullPlayer(
                                     else -> error("Unknown player tool")
                                 }
                                 fun title(id: Int) = when {
-                                    id == 1 && liked -> "Убрать из избранного"
-                                    id == 3 && isDownloading -> "Отменить загрузку"
-                                    id == 3 && isDownloaded -> "Удалить из загрузок"
+                                    id == 1 && liked -> appText(R.string.msg_remove_from_favorites)
+                                    id == 3 && isDownloading -> appText(R.string.msg_cancel_download)
+                                    id == 3 && isDownloaded -> appText(R.string.msg_remove_download)
                                     else -> labels[id]
                                 }
                                 @Composable fun ToolButton(id: Int, size: Int = 48) {
@@ -725,15 +727,19 @@ internal fun FullPlayer(
                                                 extraMenuOpen = false
                                                 lyricsOpen = true
                                             }
-                                        if (currentTrack.artist.isNotBlank()) TrackActionItem(MusicSymbol.ARTIST, "Перейти к исполнителю",
+                                        if (currentTrack.artist.isNotBlank()) TrackActionItem(MusicSymbol.ARTIST, appText(R.string.msg_go_to_artist),
                                             onClick = { extraMenuOpen = false; onOpenArtist(currentTrack) })
-                                        if (isOnlineConnected) TrackActionItem(MusicSymbol.ALBUM, "Открыть альбом",
+                                        if (isOnlineConnected) TrackActionItem(MusicSymbol.ALBUM, appText(R.string.msg_open_album),
                                             onClick = { extraMenuOpen = false; onOpenAlbum(currentTrack) })
                                     }
                                 }
                                 if (state.waveActive) {
-                                    val waveText = state.waveSeedLabel?.let { "Волна · $it" }
-                                        ?: "Моя волна · ${state.waveMode.label}"
+                                    val waveText = state.waveSeedLabel?.let {
+                                        val service = if (state.waveMode == app.duet.mobile.core.WaveMode.VK) "VK"
+                                            else stringResource(R.string.stats_ya)
+                                        stringResource(R.string.wave_from_track, service, it)
+                                    }
+                                        ?: appText(R.string.msg_wave_source, state.waveMode.label)
                                     Text(
                                         text = waveText,
                                         color = sky,
@@ -765,7 +771,7 @@ internal fun FullPlayer(
                                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                                     )
                                 }
-                                if (free) state.rescuedFrom?.let { Text("Автоподмена · " + it.label, color = gold) }
+                                if (free) state.rescuedFrom?.let { Text(appText(R.string.msg_fallback, it.label), color = gold) }
                             }
                         }
                         if (free) {
@@ -849,12 +855,20 @@ internal fun FullPlayerSeekSection(
         val progress = controlledSliderState(position, 0f..sliderMax)
         val haptic = LocalHapticFeedback.current
         val feedback = design[Param.SEEK] == 1
+        val diameter = screens[ScreenOpt.KNOB].dp
+        val type = screens[ScreenOpt.KNOBTYPE]
+        val thumbWidth = if (type == 1) 5.dp else diameter
+        val thumbHeight = if (type == 1) diameter * 1.6f else diameter
+        // Slider reserves half the thumb width at each end. Round caps need
+        // half the stroke width, or the studio's clipped frame cuts them off.
+        val inset = if (screens[ScreenOpt.CAP] == 0) {
+            (screens[ScreenOpt.THICK].dp - thumbWidth).coerceAtLeast(0.dp) / 2
+        } else 0.dp
         Slider(
             state = progress,
+            modifier = Modifier.padding(horizontal = inset),
             thumb = {
-                val diameter = screens[ScreenOpt.KNOB].dp
-                val type = screens[ScreenOpt.KNOBTYPE]
-                Box((if (type == 1) Modifier.size(5.dp,diameter*1.6f) else Modifier.size(diameter))
+                Box(Modifier.size(thumbWidth, thumbHeight)
                     .background(sky,if (type == 0) CircleShape else RoundedCornerShape(2.dp)))
             },
             track = { TimelineTrack(position/sliderMax, if (LocalDemoCover.current != null) .72f else (player?.bufferedPosition ?: 0L)/sliderMax, playing) },

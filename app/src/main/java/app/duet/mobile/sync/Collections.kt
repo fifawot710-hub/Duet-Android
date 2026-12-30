@@ -1,5 +1,10 @@
 package app.duet.mobile.sync
 
+import app.duet.mobile.appText
+import app.duet.mobile.AppStrings
+import androidx.compose.runtime.snapshotFlow
+import app.duet.mobile.R
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import app.duet.mobile.core.weave
 import app.duet.mobile.database.LibraryDatabase
 import app.duet.mobile.database.LibraryIssue
+import app.duet.mobile.database.DropProposal
 import app.duet.mobile.database.LibraryPart
 import app.duet.mobile.database.LibraryRepository
 import app.duet.mobile.database.PlayHistoryRow
@@ -49,6 +55,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 data class Library(
@@ -156,7 +163,7 @@ internal data class WaveTuningState(
 private data class SyncTrigger(
     val seq: Int = 0,
     val force: Boolean = false,
-    val allowMassDrop: Boolean = false
+    val proposal: DropProposal? = null
 )
 
 class Collections(app: Application) : AndroidViewModel(app) {
@@ -195,7 +202,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 source = Source.LOCAL,
                 id = row.id,
                 title = row.title,
-                subtitle = "Плейлист Дуэта",
+                subtitle = appText(R.string.msg_duet_playlist),
                 trackCount = list.size,
                 coverUrl = cover,
                 isLocalDuetPlaylist = true
@@ -217,7 +224,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
         initialTracks: List<Track> = emptyList(),
         onDone: (Int?) -> Unit
     ) {
-        val clean = title.trim().ifEmpty { "Новый плейлист" }
+        val clean = title.trim().ifEmpty { appText(R.string.msg_new_playlist) }
         val id = UUID.randomUUID().toString().replace("-", "").take(12)
         val now = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
@@ -256,23 +263,39 @@ class Collections(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun removeTrackFromDuetPlaylist(playlistId: String, trackKey: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { duetPlaylistDao.removeTrackAndReindex(playlistId, trackKey, System.currentTimeMillis()) }
+    private val playlistDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private fun persistChange(
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        onDone: (Boolean) -> Unit,
+        block: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val ok = try {
+                withContext(dispatcher) { block() }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            onDone(ok)
         }
     }
 
-    internal fun moveTrackInDuetPlaylist(playlistId: String, fromIndex: Int, toIndex: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { duetPlaylistDao.moveTrack(playlistId, fromIndex, toIndex, System.currentTimeMillis()) }
+    internal fun removeTrackFromDuetPlaylist(playlistId: String, trackKey: String, onDone: (Boolean) -> Unit) =
+        persistChange(playlistDispatcher, onDone) {
+            duetPlaylistDao.removeTrackAndReindex(playlistId, trackKey, System.currentTimeMillis())
         }
-    }
 
-    fun clearHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { historyDao.clearAll() }
+    internal fun moveTrackInDuetPlaylist(playlistId: String, trackKey: String, delta: Int, onDone: (Boolean) -> Unit) =
+        persistChange(playlistDispatcher, onDone) {
+            duetPlaylistDao.moveTrack(playlistId, trackKey, delta, System.currentTimeMillis())
         }
-    }
+
+    fun clearHistory(onDone: (Boolean) -> Unit) =
+        persistChange(app.duet.mobile.database.historyDispatcher, onDone) { historyDao.clearAll() }
+
     private class Loaded(val ownerKey: String?, val part: LibraryPart)
     private val live = mutableMapOf<Source, Loaded>()
     private val libraryLocks = Source.ONLINE_SERVICES.associateWith { Mutex() }
@@ -289,12 +312,13 @@ class Collections(app: Application) : AndroidViewModel(app) {
 
     fun retry(service: Source) {
         if (!service.isOnlineService) return
-        bump(service, force = true, allowMassDrop = false)
+        bump(service, force = true, proposal = null)
     }
 
     fun acceptMassDrop(service: Source) {
         if (!service.isOnlineService) return
-        bump(service, force = true, allowMassDrop = true)
+        val proposal = live[service]?.part?.proposal ?: return
+        bump(service, force = true, proposal = proposal)
     }
 
     fun refreshAll() {
@@ -305,7 +329,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
         }
         for (service in Source.ONLINE_SERVICES) {
             if (Sources.source(service).isConnected() && service !in syncing) {
-                bump(service, force = true, allowMassDrop = false)
+                bump(service, force = true, proposal = null)
             }
         }
         loadPlaylists(force = true)
@@ -314,7 +338,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
     fun refreshService(service: Source) {
         if (!service.isOnlineService) return
         if (Sources.source(service).isConnected() && service !in syncing) {
-            bump(service, force = true, allowMassDrop = false)
+            bump(service, force = true, proposal = null)
         }
         loadPlaylists(force = true)
     }
@@ -333,7 +357,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
             val last = lastSyncedAtMs[service] ?: 0L
             val needsCheck = issue != null || (last > 0L && now - last >= intervalMs)
             if (needsCheck) {
-                bump(service, force = issue != null, allowMassDrop = false)
+                bump(service, force = issue != null, proposal = null)
             }
         }
     }
@@ -350,7 +374,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
 
     internal fun loadPlaylists(force: Boolean = false) {
         playlistsJob?.cancel()
-        if (offlineActive.value) {
+        if (offlineActive.value || AppSettingsStore.state.value.offlineMode) {
             cloudPlaylistsLoading = false
             publishPlaylists()
             return
@@ -367,6 +391,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
             cloudPlaylistsLoading = true
             cloudPlaylistsWarnings = emptyMap()
             publishPlaylists()
+            val identities = connected.associateWith { Sources.source(it).getAccount() }
             val yaDeferred = if (Source.YANDEX in connected) async {
                 runCatching { Sources.yandex.playlists(force) }
             } else null
@@ -378,20 +403,25 @@ class Collections(app: Application) : AndroidViewModel(app) {
             val yaList = yaDeferred?.await()?.fold(
                 onSuccess = { it },
                 onFailure = { err ->
-                    if (err is SessionExpiredError) Sources.markExpired(Source.YANDEX)
-                    warnings[Source.YANDEX] = "Яндекс: ${err.message ?: "не удалось загрузить плейлисты"}"
+                    if (err is SessionExpiredError) Sources.markExpired(Source.YANDEX, identities[Source.YANDEX])
+                    warnings[Source.YANDEX] = appText(R.string.msg_yandex_581, err.message ?: appText(R.string.msg_couldn_t_load_playlists))
                     emptyList()
                 }
             ).orEmpty()
             val vkList = vkDeferred?.await()?.fold(
                 onSuccess = { it },
                 onFailure = { err ->
-                    if (err is SessionExpiredError) Sources.markExpired(Source.VK)
-                    warnings[Source.VK] = "VK: ${err.message ?: "не удалось загрузить плейлисты"}"
+                    if (err is SessionExpiredError) Sources.markExpired(Source.VK, identities[Source.VK])
+                    warnings[Source.VK] = "VK: ${err.message ?: appText(R.string.msg_couldn_t_load_playlists)}"
                     emptyList()
                 }
             ).orEmpty()
 
+            if (identities.any { (service, initial) -> Sources.source(service).getAccount()?.libraryOwner != initial?.libraryOwner }) {
+                cloudPlaylistsLoading = false
+                publishPlaylists()
+                return@launch
+            }
             cloudPlaylists = weave(yaList, vkList)
             cloudPlaylistsLoading = false
             cloudPlaylistsWarnings = warnings
@@ -402,6 +432,10 @@ class Collections(app: Application) : AndroidViewModel(app) {
     internal fun updateSearchQuery(query: String) {
         val trimmed = query.trim()
         search.value = search.value.copy(query = query)
+        if (trimmed != search.value.lastQueried && search.value.loading) {
+            searchJob?.cancel()
+            search.value = search.value.copy(lastQueried = "", loading = false)
+        }
         if (trimmed.isEmpty()) {
             searchJob?.cancel()
             search.value = search.value.copy(
@@ -429,10 +463,17 @@ class Collections(app: Application) : AndroidViewModel(app) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             val recent = (listOf(q) + search.value.recent.filterNot { it.equals(q, ignoreCase = true) }).take(8)
-            search.value = search.value.copy(lastQueried = q, loading = true, recent = recent)
             AppSettingsStore.saveRecentSearches(recent)
+            search.value = search.value.copy(lastQueried = q, loading = false, result = GlobalSearchResult(), searched = false)
+            if (offlineActive.value || AppSettingsStore.state.value.offlineMode) return@launch
+            search.value = search.value.copy(loading = true)
             try {
                 val res = Sources.globalSearch(q)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (offlineActive.value || AppSettingsStore.state.value.offlineMode) {
+                    search.value = search.value.copy(loading = false)
+                    return@launch
+                }
                 search.value = search.value.copy(loading = false, result = res, searched = true)
             } catch (e: CancellationException) {
                 throw e
@@ -440,24 +481,23 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 search.value = search.value.copy(
                     loading = false,
                     searched = true,
-                    result = GlobalSearchResult(errors = mapOf(Source.YANDEX to (e.message ?: "Ошибка поиска")))
+                    result = GlobalSearchResult(errors = mapOf(Source.YANDEX to (e.message ?: appText(R.string.msg_search_failed))))
                 )
             }
         }
     }
 
-    fun clearSearchHistory() {
-        search.value = search.value.copy(recent = emptyList())
-        AppSettingsStore.clearRecentSearches()
-    }
+    fun clearSearchHistory(onSaved: () -> Unit) = AppSettingsStore.clearRecentSearches(onSaved)
 
     internal fun loadWaveTuning(force: Boolean = false) {
+        if (offlineActive.value || AppSettingsStore.state.value.offlineMode) return
         if (!Sources.yandex.isConnected()) {
             waveTuning.value = WaveTuningState()
             return
         }
         if (!force && waveTuning.value.tuning != null) return
         tuningJob?.cancel()
+        val expected = Sources.yandex.getAccount()
         tuningJob = viewModelScope.launch {
             waveTuning.value = waveTuning.value.copy(loading = true, error = null)
             try {
@@ -466,12 +506,12 @@ class Collections(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SessionExpiredError) {
-                Sources.markExpired(Source.YANDEX)
+                Sources.markExpired(Source.YANDEX, expected)
                 waveTuning.value = WaveTuningState()
             } catch (e: Exception) {
                 waveTuning.value = waveTuning.value.copy(
                     loading = false,
-                    error = e.message ?: "Не удалось загрузить настройки волны"
+                    error = e.message ?: appText(R.string.msg_couldn_t_load_my_wave_settings)
                 )
             }
         }
@@ -479,6 +519,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
 
     internal fun updateWaveTuning(key: String, value: String, onSaved: () -> Unit = {}) {
         val current = waveTuning.value.tuning ?: return
+        val expected = Sources.yandex.getAccount()
         val optimistic = current.copy(values = current.values + (key to value))
         waveTuning.value = waveTuning.value.copy(tuning = optimistic, saving = true, error = null)
         viewModelScope.launch {
@@ -491,19 +532,19 @@ class Collections(app: Application) : AndroidViewModel(app) {
                     waveTuning.value = waveTuning.value.copy(
                         tuning = current,
                         saving = false,
-                        error = "Яндекс не принял настройку волны"
+                        error = appText(R.string.msg_yandex_rejected_the_radio_setting)
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SessionExpiredError) {
-                Sources.markExpired(Source.YANDEX)
+                Sources.markExpired(Source.YANDEX, expected)
                 waveTuning.value = WaveTuningState()
             } catch (e: Exception) {
                 waveTuning.value = waveTuning.value.copy(
                     tuning = current,
                     saving = false,
-                    error = e.message ?: "Ошибка сохранения настроек"
+                    error = e.message ?: appText(R.string.msg_couldn_t_save_settings)
                 )
             }
         }
@@ -528,13 +569,13 @@ class Collections(app: Application) : AndroidViewModel(app) {
     private fun react(track: Track, inWave: Boolean, dislike: Boolean, onDone: (Result<Boolean>) -> Unit) {
         val service = track.source
         if (!service.isOnlineService) {
-            onDone(Result.failure(IllegalStateException("Локальный файл уже хранится на телефоне")))
+            onDone(Result.failure(IllegalStateException(appText(R.string.msg_this_local_file_is_already_on))))
             return
         }
         val src = Sources.source(service)
         val account = src.getAccount()
         if (!src.isConnected() || account?.libraryOwner == null) {
-            onDone(Result.failure(IllegalStateException("${service.label}: проверьте вход в аккаунт")))
+            onDone(Result.failure(IllegalStateException(appText(R.string.msg_check_your_sign_in, service.label))))
             return
         }
         val session = FavoriteSession(src, account)
@@ -550,7 +591,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                     val loaded = live[service]
                     check(loaded != null && loaded.ownerKey == session.owner.key &&
                         library.value?.findLikedTwin(track)?.id == existing?.id) {
-                        "Избранное изменилось или ещё загружается. Повторите действие."
+                        appText(R.string.msg_favorites_changed_or_are_still_loading)
                     }
                     val result = session.apply(track, existing, dislike)
                     if (service == Source.VK) {
@@ -569,7 +610,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 if (!session.active()) return@launch
-                if (e is SessionExpiredError) Sources.markExpired(service)
+                if (e is SessionExpiredError) Sources.markExpired(service, account)
                 else retry(service) // the server may have applied only part of the change
                 onDone(Result.failure(e))
             } finally {
@@ -599,20 +640,32 @@ class Collections(app: Application) : AndroidViewModel(app) {
         if (issue != null && issue != LibraryIssue.STORAGE) retry(service)
     }
 
-    private fun bump(service: Source, force: Boolean, allowMassDrop: Boolean) {
+    private fun bump(service: Source, force: Boolean, proposal: DropProposal?) {
         val flow = triggers.getValue(service)
-        flow.value = SyncTrigger(flow.value.seq + 1, force = force, allowMassDrop = allowMassDrop)
+        flow.value = SyncTrigger(flow.value.seq + 1, force = force, proposal = proposal)
     }
 
     init {
-        Sources.init(app)
         AppSettingsStore.init(app)
+        Sources.init(app)
         NetworkMonitor.init(app)
         DownloadManager.init(app)
         LocalAudioManager.init(app)
         LyricsRepository.init(app)
+        // Recreate notices in the selected language without fetching or writing a library.
+        viewModelScope.launch {
+            snapshotFlow { AppStrings.locale }.collect { publish() }
+        }
         viewModelScope.launch {
             duetPlaylists.collect { publishPlaylists() }
+        }
+        viewModelScope.launch {
+            offlineActive.collect { offline ->
+                if (offline) {
+                    searchJob?.cancel()
+                    search.value = search.value.copy(loading = false, result = GlobalSearchResult(), searched = false)
+                }
+            }
         }
         viewModelScope.launch {
             combine(
@@ -646,9 +699,11 @@ class Collections(app: Application) : AndroidViewModel(app) {
             Sources.connections
                 .map { state -> state.map { it.service to (it.connected to it.account?.libraryOwner?.key) } }
                 .distinctUntilChanged()
-                .collect {
+                .combine(offlineActive) { _, offline -> offline }
+                .collect { offline ->
                     loadPlaylists(force = false)
-                    if (Sources.yandex.isConnected()) {
+                    tuningJob?.cancel()
+                    if (!offline && Sources.yandex.isConnected()) {
                         loadWaveTuning(force = false)
                     } else {
                         waveTuning.value = WaveTuningState()
@@ -661,8 +716,14 @@ class Collections(app: Application) : AndroidViewModel(app) {
                 .map { it.connected to it.account?.libraryOwner }
                 .distinctUntilChanged()
                 .combine(triggers.getValue(service)) { conn, trigger -> conn to trigger }
-                .collectLatest { (conn, trigger) ->
+                .combine(offlineActive) { request, offline -> request to offline }
+                .collectLatest { (request, offline) ->
+                    val (conn, trigger) = request
+                    // Replayed triggers never grant consent to a new connection.
                     val (connected, owner) = conn
+                    val approved = trigger.proposal?.takeIf {
+                        connected && it.owner == owner && it === live[service]?.part?.proposal
+                    }
                     val ownerKey = owner?.key
                     if (!connected || live[service]?.ownerKey != ownerKey) {
                         if (service == Source.VK) vkCopies = emptyMap()
@@ -674,6 +735,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
                     if (!connected) return@collectLatest
 
                     val source = Sources.source(service)
+                    val expected = source.getAccount()
                     fun active() = source.isConnected() && source.getAccount()?.libraryOwner?.key == ownerKey
                     syncing.add(service)
                     publish()
@@ -684,9 +746,11 @@ class Collections(app: Application) : AndroidViewModel(app) {
                                 service = service,
                                 owner = owner,
                                 previous = live[service]?.part?.tracks,
-                                allowMassDrop = trigger.allowMassDrop,
+                                approved = approved,
+                                cacheOnly = offline || AppSettingsStore.state.value.offlineMode,
                                 fetch = { known ->
                                     if (!active()) throw CancellationException("Account changed")
+                                    if (AppSettingsStore.state.value.offlineMode) throw CancellationException("Offline")
                                     val result = source.likedTracks(known, force = trigger.force)
                                     if (!active()) throw CancellationException("Account changed")
                                     result
@@ -694,11 +758,11 @@ class Collections(app: Application) : AndroidViewModel(app) {
                                 show = { part ->
                                     if (!active()) return@refresh
                                     if (part.issue == LibraryIssue.AUTH_EXPIRED) {
-                                        Sources.markExpired(service)
+                                        Sources.markExpired(service, expected)
                                         return@refresh
                                     }
                                     live[service] = Loaded(ownerKey, part)
-                                    if (part.issue == null) lastSyncedAtMs[service] = System.currentTimeMillis()
+                                    if (!offline && part.issue == null) lastSyncedAtMs[service] = System.currentTimeMillis()
                                     publish()
                                 }
                             )
@@ -734,7 +798,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
             library.value = Library(
                 tracks = combinedOffline,
                 message = if (combinedOffline.isEmpty()) {
-                    "В оффлайн-режиме пока пусто. Скачайте треки или добавьте папку телефона в «Настройках → Загрузки и оффлайн»."
+                    appText(R.string.msg_no_offline_music_yet_download_tracks)
                 } else null,
                 warnings = emptyMap(),
                 syncing = LocalAudioManager.state.value.scanning,
@@ -755,16 +819,16 @@ class Collections(app: Application) : AndroidViewModel(app) {
             val ownerKey = connection.account?.libraryOwner?.key
             val part = live[service]?.takeIf { it.ownerKey == ownerKey }?.part ?: return emptyList()
             val reason = when (part.issue) {
-                LibraryIssue.NETWORK -> if (part.tracks.isEmpty()) "Не удалось загрузить избранное."
-                    else "Нет обновления. Показана сохранённая копия."
-                LibraryIssue.INCOMPLETE -> "Получена только часть списка. Сохранённая копия не заменена."
+                LibraryIssue.NETWORK -> if (part.tracks.isEmpty()) appText(R.string.msg_couldn_t_load_favorites)
+                    else appText(R.string.msg_no_update_showing_saved_copy)
+                LibraryIssue.INCOMPLETE -> appText(R.string.msg_only_part_of_the_list_was)
                 LibraryIssue.MASS_DROP -> {
                     massDrops.add(service)
-                    "Сервис вернул заметно меньше треков (>20%). Сохранённая копия не заменена."
+                    appText(R.string.msg_library_drop, part.tracks.size, part.proposal?.after?.size)
                 }
-                LibraryIssue.STORAGE -> "Ошибка локальной базы. Копия может быть неактуальна."
-                LibraryIssue.NO_OWNER -> "Аккаунт не определён. Список не сохранён."
-                LibraryIssue.AUTH_EXPIRED -> "Сессия истекла — войдите в сервис заново."
+                LibraryIssue.STORAGE -> appText(R.string.msg_local_database_error_saved_copy_may)
+                LibraryIssue.NO_OWNER -> appText(R.string.msg_unknown_account_list_not_saved)
+                LibraryIssue.AUTH_EXPIRED -> appText(R.string.msg_session_expired_sign_in_again)
                 null -> null
             }
             if (reason != null) warnings[service] = "${service.label}: $reason"
@@ -775,7 +839,7 @@ class Collections(app: Application) : AndroidViewModel(app) {
         val showConnectHint = connections.none { it.connected } && localTracks.isEmpty()
         library.value = Library(
             tracks = tracks,
-            message = "Подключи аккаунт в «Настройках → Аккаунты» или добавь папку телефона.".takeIf { showConnectHint },
+            message = appText(R.string.msg_connect_an_account_in_settings_accounts).takeIf { showConnectHint },
             warnings = warnings,
             syncing = syncing.isNotEmpty() || LocalAudioManager.state.value.scanning,
             syncingServices = syncing.toSet(),

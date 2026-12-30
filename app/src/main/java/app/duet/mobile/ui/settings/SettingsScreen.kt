@@ -1,5 +1,9 @@
 package app.duet.mobile.ui.settings
 
+import app.duet.mobile.appCount
+import app.duet.mobile.appText
+import app.duet.mobile.AppStrings
+
 import androidx.compose.foundation.relocation.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.duet.mobile.ui.theme.*
@@ -49,6 +53,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.duet.mobile.BuildConfig
 import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.DuplicatePriority
+import app.duet.mobile.core.Track
+import app.duet.mobile.database.PlayHistoryRow
+import app.duet.mobile.playback.TrackWaveSource
+import androidx.compose.foundation.selection.selectable
 import app.duet.mobile.core.Source
 import app.duet.mobile.diagnostics.BugReportSnapshot
 import app.duet.mobile.diagnostics.DiagnosticsLog
@@ -104,6 +112,7 @@ internal enum class SettingsSection(val titleId: Int) {
     APP(R.string.application),
     PLAYBACK(R.string.playback),
     OFFLINE(R.string.offline),
+    STATS(R.string.stats_title),
     DIAGNOSTICS(R.string.diagnostics)
 }
 
@@ -114,31 +123,21 @@ internal fun accountsSummary(connected: Set<Source>): Int = when {
     else -> R.string.accounts_hint
 }
 
-internal fun playlistCountLabel(count: Int): String {
-    val mod100 = count % 100
-    val mod10 = count % 10
-    val word = when {
-        mod100 in 11..14 -> "плейлистов"
-        mod10 == 1 -> "плейлист"
-        mod10 in 2..4 -> "плейлиста"
-        else -> "плейлистов"
-    }
-    return "$count $word"
-}
+internal fun playlistCountLabel(count: Int): String = appCount(R.plurals.count_playlists, count)
 
 internal fun formatSyncTime(lastSyncedMs: Long?, nowMs: Long = System.currentTimeMillis()): String {
-    if (lastSyncedMs == null || lastSyncedMs <= 0L) return "Ещё не синхронизировано"
+    if (lastSyncedMs == null || lastSyncedMs <= 0L) return appText(R.string.msg_not_synced_yet)
     val diffSec = ((nowMs - lastSyncedMs) / 1000L).coerceAtLeast(0L)
     return when {
-        diffSec < 60L -> "Обновлено только что"
-        diffSec < 3600L -> "Обновлено ${diffSec / 60L} мин назад"
+        diffSec < 60L -> appText(R.string.msg_updated_just_now)
+        diffSec < 3600L -> appText(R.string.msg_updated_min_ago, diffSec / 60L)
         diffSec < 86_400L -> {
             val formatted = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(lastSyncedMs))
-            "Обновлено в $formatted"
+            appText(R.string.msg_updated_at, formatted)
         }
         else -> {
-            val formatted = SimpleDateFormat("dd.MM в HH:mm", Locale.getDefault()).format(Date(lastSyncedMs))
-            "Обновлено $formatted"
+            val formatted = SimpleDateFormat(appText(R.string.msg_mmm_d_hh_mm), AppStrings.locale).format(Date(lastSyncedMs))
+            appText(R.string.msg_updated, formatted)
         }
     }
 }
@@ -152,7 +151,9 @@ internal fun SettingsScreen(
     appSettings: AppSettings,
     connected: Set<Source>,
     queueTrackCount: Int,
-    historyCount: Int,
+    historyRows: List<PlayHistoryRow>,
+    onPlayTop: (List<Track>, Int) -> Unit,
+    canPlayTop: (Track) -> Boolean,
     retry: (Source) -> Unit,
     acceptMassDrop: (Source) -> Unit,
     refreshService: (Source) -> Unit,
@@ -206,7 +207,7 @@ internal fun SettingsScreen(
             AppSettingsContent(
                 settings = appSettings,
                 library = library,
-                historyCount = historyCount,
+                historyCount = historyRows.size,
                 onClearSearchHistory = onClearSearchHistory,
                 onClearPlayHistory = onClearPlayHistory,
                 onOpenDiagnostics = { onSelectSection(SettingsSection.DIAGNOSTICS) },
@@ -231,6 +232,12 @@ internal fun SettingsScreen(
                 onShowToast = onShowToast
             )
         }
+        SettingsSection.STATS -> SettingsSubPage(
+            title = stringResource(section.titleId),
+            onBack = { onSelectSection(null) }
+        ) {
+            ListeningStats(historyRows, appSettings.historyEnabled, canPlayTop, onPlayTop)
+        }
         SettingsSection.DIAGNOSTICS -> SettingsSubPage(
             title = stringResource(section.titleId),
             onBack = { onSelectSection(null) }
@@ -243,9 +250,10 @@ internal fun SettingsScreen(
                 queueTrackCount = queueTrackCount,
                 onPlaySamples = onPlaySamples,
                 onHideDiagnostics = {
-                    AppSettingsStore.setDiagnosticsUnlocked(false)
-                    onSelectSection(null)
-                    onShowToast("Режим диагностики скрыт")
+                    AppSettingsStore.setDiagnosticsUnlocked(false) {
+                        onSelectSection(null)
+                        onShowToast(appText(R.string.msg_diagnostics_hidden))
+                    }
                 },
                 onShowToast = onShowToast
             )
@@ -326,6 +334,12 @@ private fun SettingsHome(
             title = stringResource(SettingsSection.OFFLINE.titleId),
             subtitle = offlineSummary,
             onClick = { onSelect(SettingsSection.OFFLINE) }
+        )
+        SettingsMenuCard(
+            icon = PlayerIcons.Timer,
+            title = stringResource(R.string.stats_title),
+            subtitle = stringResource(R.string.stats_hint),
+            onClick = { onSelect(SettingsSection.STATS) }
         )
         if (diagnosticsUnlocked) {
             SettingsMenuCard(
@@ -494,7 +508,7 @@ private fun AccountsSettingsContent(
                 onClick = Sources::retryPreparation,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Повторить проверку")
+                Text(appText(R.string.msg_check_again))
             }
         }
     }
@@ -508,9 +522,9 @@ private fun AccountsSettingsContent(
         var confirmResetDisliked by remember(service) { mutableStateOf(false) }
 
         val statusLabel = when {
-            connection.connected -> "Подключён"
-            connection.error != null -> "Нужен вход"
-            else -> "Не подключён"
+            connection.connected -> appText(R.string.msg_connected)
+            connection.error != null -> appText(R.string.msg_sign_in_required)
+            else -> appText(R.string.msg_not_connected)
         }
         val statusColor = when {
             connection.connected -> mint
@@ -536,7 +550,7 @@ private fun AccountsSettingsContent(
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "${service.label} Музыка",
+                            text = appText(R.string.msg_music_service, service.label),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = ink,
@@ -546,7 +560,7 @@ private fun AccountsSettingsContent(
                         )
                     }
                     Text(
-                        text = connection.account?.displayName ?: "Аккаунт не подключён",
+                        text = connection.account?.displayName ?: appText(R.string.msg_account_not_connected),
                         color = if (connection.connected) tint else sub,
                         fontSize = 14.sp,
                         maxLines = 1,
@@ -574,12 +588,12 @@ private fun AccountsSettingsContent(
             if (connection.connected) {
                 val subLine = when (service) {
                     Source.YANDEX -> when (connection.account?.hasPlus) {
-                        true -> "Яндекс Плюс активен · полные треки"
-                        false -> "Без Яндекс Плюса · фрагменты до 30 с"
-                        null -> "Проверка подписки Яндекс Плюс…"
+                        true -> appText(R.string.msg_yandex_plus_active_full_tracks)
+                        false -> appText(R.string.msg_no_yandex_plus_previews_up_to)
+                        null -> appText(R.string.msg_checking_yandex_plus_subscription)
                     }
-                    Source.VK -> "Полные треки VK Музыки"
-                    Source.LOCAL -> "Локальные файлы телефона"
+                    Source.VK -> appText(R.string.msg_full_tracks_on_vk_music)
+                    Source.LOCAL -> appText(R.string.msg_files_on_this_device)
                 }
                 val subLineColor = when {
                     service == Source.YANDEX && connection.account?.hasPlus == false -> gold
@@ -614,13 +628,13 @@ private fun AccountsSettingsContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Избранное: ${trackCountLabel(trackCount)}",
+                            text = appText(R.string.msg_favorites, trackCountLabel(trackCount)),
                             color = ink,
                             fontSize = 13.sp
                         )
                         if (unavailableCount > 0) {
                             Text(
-                                text = "$unavailableCount недоступны",
+                                text = appText(R.string.msg_unavailable_343, unavailableCount),
                                 color = gold,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -628,12 +642,12 @@ private fun AccountsSettingsContent(
                         }
                     }
                     Text(
-                        text = "Плейлисты: ${playlistCountLabel(playlistsCount)}",
+                        text = appText(R.string.msg_playlists_344, playlistCountLabel(playlistsCount)),
                         color = sub,
                         fontSize = 13.sp
                     )
                     Text(
-                        text = if (isServiceSyncing) "Синхронизация…" else formatSyncTime(lastSync),
+                        text = if (isServiceSyncing) appText(R.string.msg_syncing) else formatSyncTime(lastSync),
                         color = if (isServiceSyncing) sky else sub,
                         fontSize = 12.sp
                     )
@@ -649,7 +663,7 @@ private fun AccountsSettingsContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Скрыто из волны: $vkDislikedCount",
+                        text = appText(R.string.msg_hidden_from_my_wave, vkDislikedCount),
                         color = sub,
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f)
@@ -658,7 +672,7 @@ private fun AccountsSettingsContent(
                         onClick = { confirmResetDisliked = true },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Сбросить", color = sky)
+                        Text(appText(R.string.msg_reset), color = sky)
                     }
                 }
             }
@@ -700,7 +714,7 @@ private fun AccountsSettingsContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isServiceSyncing) "Обновляем…" else "Обновить", maxLines = 1)
+                        Text(if (isServiceSyncing) appText(R.string.msg_refreshing) else appText(R.string.msg_refresh), maxLines = 1)
                     }
                     OutlinedButton(
                         enabled = !busy,
@@ -708,7 +722,7 @@ private fun AccountsSettingsContent(
                         modifier = Modifier.heightIn(min = 48.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        Text("Выйти")
+                        Text(appText(R.string.msg_sign_out))
                     }
                 } else {
                     Button(
@@ -717,7 +731,7 @@ private fun AccountsSettingsContent(
                         colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = paper),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Войти")
+                        Text(appText(R.string.msg_sign_in))
                     }
                     if (connection.error != null) {
                         OutlinedButton(
@@ -725,7 +739,7 @@ private fun AccountsSettingsContent(
                             onClick = { confirmForget = true },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Забыть вход")
+                            Text(appText(R.string.msg_forget_sign_in))
                         }
                     }
                 }
@@ -735,21 +749,20 @@ private fun AccountsSettingsContent(
         if (confirmLogout) {
             AlertDialog(
                 onDismissRequest = { confirmLogout = false },
-                title = { Text("Выйти из ${service.label} Музыки?") },
+                title = { Text(appText(R.string.msg_sign_out_of_music, service.label)) },
                 text = {
                     Text(
-                        "Треки и плейлисты ${service.label} скроются из приложения до повторного входа. " +
-                            "Второй аккаунт и его музыка останутся на месте."
+                        appText(R.string.msg_your_tracks_and_playlists_will_be, service.label)
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmLogout = false
                         Sources.disconnect(service)
-                    }) { Text("Выйти") }
+                    }) { Text(appText(R.string.msg_sign_out)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmLogout = false }) { Text("Отмена") }
+                    TextButton(onClick = { confirmLogout = false }) { Text(appText(R.string.msg_cancel)) }
                 }
             )
         }
@@ -757,16 +770,16 @@ private fun AccountsSettingsContent(
         if (confirmForget) {
             AlertDialog(
                 onDismissRequest = { confirmForget = false },
-                title = { Text("Забыть вход в ${service.label}?") },
-                text = { Text("Для подключения понадобится войти заново. Другой сервис останется подключён.") },
+                title = { Text(appText(R.string.msg_forget_sign_in_355, service.label)) },
+                text = { Text(appText(R.string.msg_you_ll_need_to_sign_in)) },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmForget = false
                         Sources.disconnect(service)
-                    }) { Text("Забыть") }
+                    }) { Text(appText(R.string.msg_forget)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmForget = false }) { Text("Отмена") }
+                    TextButton(onClick = { confirmForget = false }) { Text(appText(R.string.msg_cancel)) }
                 }
             )
         }
@@ -774,20 +787,20 @@ private fun AccountsSettingsContent(
         if (confirmResetDisliked) {
             AlertDialog(
                 onDismissRequest = { confirmResetDisliked = false },
-                title = { Text("Сбросить скрытые треки VK?") },
+                title = { Text(appText(R.string.msg_reset_hidden_vk_tracks)) },
                 text = {
                     Text(
-                        "Все $vkDislikedCount скрытых треков VK снова смогут попадаться в «Моей волне»."
+                        appText(R.string.msg_all_hidden_vk_tracks_may_appear, vkDislikedCount)
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmResetDisliked = false
                         onClearVkDisliked()
-                    }) { Text("Сбросить") }
+                    }) { Text(appText(R.string.msg_reset)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmResetDisliked = false }) { Text("Отмена") }
+                    TextButton(onClick = { confirmResetDisliked = false }) { Text(appText(R.string.msg_cancel)) }
                 }
             )
         }
@@ -825,9 +838,9 @@ private fun AppSettingsContent(
     }
 
     // 1. Поведение и интерфейс
-    SettingsSectionCard(title = "Поведение и интерфейс") {
+    SettingsSectionCard(title = appText(R.string.msg_interface)) {
         Text(
-            text = "Клик по плееру в шторке уведомлений",
+            text = appText(R.string.msg_when_tapping_the_player_notification),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
@@ -856,7 +869,7 @@ private fun AppSettingsContent(
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
-            text = "Стартовая вкладка при запуске",
+            text = appText(R.string.msg_start_tab),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
@@ -886,13 +899,13 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Не выключать экран в плеере",
+                    text = appText(R.string.msg_keep_screen_on_in_player),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Экран не гаснет, пока открыт большой плеер (удобно в машине и на столе)",
+                    text = appText(R.string.msg_keep_the_screen_awake_while_the),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -917,13 +930,13 @@ private fun AppSettingsContent(
                 ) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Уведомления плеера отключены",
+                            text = appText(R.string.msg_player_notifications_are_off),
                             color = gold,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "Разрешите уведомления, чтобы плеер отображался в шторке и на экране блокировки",
+                            text = appText(R.string.msg_allow_notifications_to_show_playback_controls),
                             color = sub,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
@@ -938,7 +951,7 @@ private fun AppSettingsContent(
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Включить")
+                        Text(appText(R.string.msg_enable))
                     }
                 }
             }
@@ -946,9 +959,9 @@ private fun AppSettingsContent(
     }
 
     // 2. Жесты и свайпы
-    SettingsSectionCard(title = "Жесты и свайпы") {
+    SettingsSectionCard(title = appText(R.string.msg_gestures)) {
         Text(
-            text = "Все жесты по умолчанию выключены — включите только те, которыми удобно пользоваться одной рукой.",
+            text = appText(R.string.msg_all_gestures_are_off_by_default),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 16.sp,
@@ -961,13 +974,13 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Свайп трека вправо → Играть следующим",
+                    text = appText(R.string.msg_swipe_track_right_play_next),
                     color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Проведите трек слева направо в Избранном, Плейлисте или Поиске, чтобы поставить его сразу после текущей песни",
+                    text = appText(R.string.msg_swipe_right_on_a_track_in),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -987,13 +1000,13 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Свайп трека влево → В конец очереди",
+                    text = appText(R.string.msg_swipe_track_left_add_to_end),
                     color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Проведите трек справа налево в списках, чтобы добавить песню в конец текущей очереди",
+                    text = appText(R.string.msg_swipe_left_on_a_track_to),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1013,13 +1026,13 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Свайп обложки влево → Следующий трек",
+                    text = appText(R.string.msg_swipe_artwork_left_next_track),
                     color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "В большом плеере проведите по обложке справа налево, чтобы переключить на следующую песню",
+                    text = appText(R.string.msg_in_the_full_player_swipe_left),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1039,13 +1052,13 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Свайп обложки вправо → Предыдущий трек",
+                    text = appText(R.string.msg_swipe_artwork_right_previous_track),
                     color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "В большом плеере проведите по обложке слева направо, чтобы вернуться к предыдущей песне",
+                    text = appText(R.string.msg_in_the_full_player_swipe_right),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1059,20 +1072,20 @@ private fun AppSettingsContent(
     }
 
     // 3. Расцензуривание Яндекса
-    SettingsSectionCard(title = "Расцензуривание Яндекса") {
+    SettingsSectionCard(title = appText(R.string.msg_uncensored_yandex_tracks)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Заменять зацензуренные треки",
+                    text = appText(R.string.msg_replace_censored_tracks),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Только для Яндекс Музыки. При сбое автоматически откатывается на Яндекс.",
+                    text = appText(R.string.msg_yandex_music_only_falls_back_to),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1093,18 +1106,18 @@ private fun AppSettingsContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "В базе: ${trackCountLabel(uncensor.trackCount)}",
+                text = appText(R.string.msg_database_entries, trackCountLabel(uncensor.trackCount)),
                 color = ink,
                 fontSize = 13.sp
             )
             Text(
-                text = if (uncensor.refreshing) "Обновление базы…" else formatSyncTime(uncensor.lastCheckedMs.takeIf { it > 0L }),
+                text = if (uncensor.refreshing) appText(R.string.msg_updating_database) else formatSyncTime(uncensor.lastCheckedMs.takeIf { it > 0L }),
                 color = if (uncensor.refreshing) sky else sub,
                 fontSize = 12.sp
             )
             val isDefaultUrl = settings.uncensorUrl == UncensorCatalog.DEFAULT_INDEX_URL
             Text(
-                text = if (isDefaultUrl) "Источник: fcensor-data/FkCensorData" else "Источник: ${settings.uncensorUrl}",
+                text = if (isDefaultUrl) appText(R.string.msg_source_fcensor_data_fkcensordata) else appText(R.string.msg_source, settings.uncensorUrl),
                 color = sub,
                 fontSize = 12.sp,
                 maxLines = 2,
@@ -1125,28 +1138,28 @@ private fun AppSettingsContent(
         ) {
             OutlinedButton(
                 onClick = { Sources.refreshUncensorNow(force = true) },
-                enabled = !uncensor.refreshing,
+                enabled = !settings.offlineMode && !uncensor.refreshing,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (uncensor.refreshing) "Обновляем…" else "Обновить базу", maxLines = 1)
+                Text(if (uncensor.refreshing) appText(R.string.msg_refreshing) else appText(R.string.msg_update_database), maxLines = 1)
             }
             OutlinedButton(
                 onClick = { urlDialogOpen = true },
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Text("Адрес…", maxLines = 1)
+                Text(appText(R.string.msg_url), maxLines = 1)
             }
         }
     }
 
     // 3. Синхронизация
-    SettingsSectionCard(title = "Синхронизация") {
+    SettingsSectionCard(title = appText(R.string.msg_sync)) {
         Text(
-            text = "Автопроверка избранного при открытии",
+            text = appText(R.string.msg_check_favorites_on_launch),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
@@ -1174,20 +1187,20 @@ private fun AppSettingsContent(
     }
 
     // 4. Память и кэш
-    SettingsSectionCard(title = "Память и кэш") {
+    SettingsSectionCard(title = appText(R.string.msg_storage_and_cache)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "Кэш обложек",
+                    text = appText(R.string.msg_artwork_cache),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Занято: ${formatBytes(coverBytes)} из ${settings.coverCacheLimitMb} МБ",
+                    text = appText(R.string.msg_used_of_mb, formatBytes(coverBytes), settings.coverCacheLimitMb),
                     color = sub,
                     fontSize = 12.sp
                 )
@@ -1197,20 +1210,20 @@ private fun AppSettingsContent(
                 onClick = {
                     scope.launch {
                         clearingCovers = true
-                        CoverCache.clear(context)
+                        val cleared = CoverCache.clear(context)
                         coverBytes = CoverCache.diskUsageBytes(context)
                         clearingCovers = false
-                        onShowToast("Кэш обложек очищен")
+                        onShowToast(appText(if (cleared) R.string.msg_artwork_cache_cleared else R.string.action_clear_failed))
                     }
                 },
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(if (clearingCovers) "Очистка…" else "Очистить")
+                Text(if (clearingCovers) appText(R.string.msg_clearing) else appText(R.string.msg_clear))
             }
         }
 
         Text(
-            text = "Лимит кэша обложек",
+            text = appText(R.string.msg_artwork_cache_limit),
             color = sub,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 8.dp)
@@ -1224,7 +1237,7 @@ private fun AppSettingsContent(
                 FilterChip(
                     selected = selected,
                     onClick = { AppSettingsStore.setCoverCacheLimitMb(limitMb) },
-                    label = { Text("$limitMb МБ", color = if (selected) paper else sky) },
+                    label = { Text(appText(R.string.msg_mb, limitMb), color = if (selected) paper else sky) },
                     shape = CircleShape,
                     colors = FilterChipDefaults.filterChipColors(selectedContainerColor = sky)
                 )
@@ -1245,14 +1258,14 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "История поиска",
+                    text = appText(R.string.msg_search_history),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = if (settings.recentSearches.isEmpty()) "Недавних запросов нет"
-                    else "Сохранено запросов: ${settings.recentSearches.size}",
+                    text = if (settings.recentSearches.isEmpty()) appText(R.string.msg_no_recent_searches)
+                    else appText(R.string.msg_saved_searches, settings.recentSearches.size),
                     color = sub,
                     fontSize = 12.sp
                 )
@@ -1262,7 +1275,7 @@ private fun AppSettingsContent(
                 onClick = onClearSearchHistory,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Очистить")
+                Text(appText(R.string.msg_clear))
             }
         }
 
@@ -1274,14 +1287,14 @@ private fun AppSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "История прослушиваний",
+                    text = appText(R.string.msg_listening_history),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = if (historyCount == 0) "Записей пока нет · хранится только на телефоне"
-                    else "Записей: $historyCount · хранится только на телефоне",
+                    text = if (historyCount == 0) appText(R.string.msg_no_entries_yet_stored_only_on)
+                    else appText(R.string.msg_entries_stored_only_on_this_device, historyCount),
                     color = sub,
                     fontSize = 12.sp
                 )
@@ -1297,26 +1310,26 @@ private fun AppSettingsContent(
                 onClick = { confirmClearHistoryOpen = true },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                Text("Очистить историю прослушиваний")
+                Text(appText(R.string.msg_clear_listening_history))
             }
         }
     }
 
     // 5. Обновления и о приложении
-    SettingsSectionCard(title = "Обновления и о приложении") {
+    SettingsSectionCard(title = appText(R.string.msg_updates_and_about)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Проверять обновления автоматически",
+                    text = appText(R.string.msg_check_for_updates_automatically),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Раз в сутки тихо проверять новые релизы на GitHub",
+                    text = appText(R.string.msg_check_github_for_new_releases_once),
                     color = sub,
                     fontSize = 12.sp
                 )
@@ -1337,7 +1350,7 @@ private fun AppSettingsContent(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = sky)
-                    Text("Проверяем GitHub Releases…", color = sub, fontSize = 13.sp)
+                    Text(appText(R.string.msg_checking_github_releases), color = sub, fontSize = 13.sp)
                 }
             }
 
@@ -1350,7 +1363,7 @@ private fun AppSettingsContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Доступно обновление ${st.release.versionName}",
+                        text = appText(R.string.msg_update_available, st.release.versionName),
                         color = sky,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
@@ -1372,7 +1385,7 @@ private fun AppSettingsContent(
                             colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) {
-                            Text("Скачать и установить", fontWeight = FontWeight.SemiBold)
+                            Text(appText(R.string.msg_download_and_install), fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = { UpdateManager.openReleasePage(context, st.release.htmlUrl, onShowToast) },
@@ -1398,7 +1411,7 @@ private fun AppSettingsContent(
                         formatBytes(st.bytesRead)
                     }
                     Text(
-                        text = "Скачиваем ${st.release.versionName}: $progressText",
+                        text = appText(R.string.msg_downloading_403, st.release.versionName, progressText),
                         color = ink,
                         fontSize = 13.sp
                     )
@@ -1412,7 +1425,7 @@ private fun AppSettingsContent(
                         onClick = { UpdateManager.cancelDownload() },
                         modifier = Modifier.heightIn(min = 44.dp)
                     ) {
-                        Text("Отмена")
+                        Text(appText(R.string.msg_cancel))
                     }
                 }
             }
@@ -1423,13 +1436,13 @@ private fun AppSettingsContent(
                     colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Установить ${st.release.versionName}", fontWeight = FontWeight.SemiBold)
+                    Text(appText(R.string.msg_install, st.release.versionName), fontWeight = FontWeight.SemiBold)
                 }
             }
 
             is UpdateUiState.UpToDate -> {
                 Text(
-                    text = "Установлена последняя версия (${BuildConfig.VERSION_NAME})",
+                    text = appText(R.string.msg_you_re_up_to_date, BuildConfig.VERSION_NAME),
                     color = mint,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 6.dp)
@@ -1438,7 +1451,7 @@ private fun AppSettingsContent(
                     onClick = { UpdateManager.checkNow(manual = true) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Проверить обновления")
+                    Text(appText(R.string.msg_check_for_updates))
                 }
             }
 
@@ -1454,7 +1467,7 @@ private fun AppSettingsContent(
                     onClick = { UpdateManager.checkNow(manual = true) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Проверить снова")
+                    Text(appText(R.string.msg_check_again_407))
                 }
             }
 
@@ -1463,7 +1476,7 @@ private fun AppSettingsContent(
                     onClick = { UpdateManager.checkNow(manual = true) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Проверить обновления")
+                    Text(appText(R.string.msg_check_for_updates))
                 }
             }
         }
@@ -1486,23 +1499,24 @@ private fun AppSettingsContent(
                     when {
                         left <= 0 -> {
                             versionTaps = 0
-                            AppSettingsStore.setDiagnosticsUnlocked(true)
-                            onShowToast("Режим диагностики открыт в Настройках")
-                            onOpenDiagnostics()
+                            AppSettingsStore.setDiagnosticsUnlocked(true) {
+                                onShowToast(appText(R.string.msg_diagnostics_unlocked_in_settings))
+                                onOpenDiagnostics()
+                            }
                         }
-                        left <= 3 -> onShowToast("Ещё $left до режима диагностики")
+                        left <= 3 -> onShowToast(appText(R.string.msg_taps_until_diagnostics, left))
                     }
                 }
                 .padding(vertical = 6.dp)
         ) {
             Text(
-                text = "Дуэт · версия ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})",
+                text = appText(R.string.msg_duet_version_build, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                 color = ink,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Треков в локальной базе: ${library?.tracks?.size ?: 0}",
+                text = appText(R.string.msg_tracks_in_local_database, library?.tracks?.size ?: 0),
                 color = sub,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 2.dp)
@@ -1513,23 +1527,23 @@ private fun AppSettingsContent(
             onClick = { confirmResetOpen = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
-            Text("Сбросить настройки раздела")
+            Text(appText(R.string.msg_reset_section_settings))
         }
     }
 
     if (confirmClearHistoryOpen) {
         AlertDialog(
             onDismissRequest = { confirmClearHistoryOpen = false },
-            title = { Text("Очистить историю прослушиваний?") },
-            text = { Text("Удалятся все локальные записи прослушиваний и статистика. Избранное и очередь не затронутся.") },
+            title = { Text(appText(R.string.msg_clear_listening_history_413)) },
+            text = { Text(appText(R.string.msg_this_deletes_all_local_listening_history)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearHistoryOpen = false
                     onClearPlayHistory()
-                }) { Text("Очистить", color = alertInk) }
+                }) { Text(appText(R.string.msg_clear), color = alertInk) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearHistoryOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmClearHistoryOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -1539,11 +1553,11 @@ private fun AppSettingsContent(
         var errorText by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { urlDialogOpen = false },
-            title = { Text("Адрес базы расцензуривания") },
+            title = { Text(appText(R.string.msg_uncensored_track_database_url)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Укажите HTTPS-ссылку на файл list_v2.json в формате FkCensorData.",
+                        appText(R.string.msg_enter_an_https_link_to_a),
                         color = sub,
                         fontSize = 13.sp
                     )
@@ -1562,7 +1576,7 @@ private fun AppSettingsContent(
                             errorText = null
                         }
                     ) {
-                        Text("Подставить стандартный адрес", color = sky)
+                        Text(appText(R.string.msg_use_default_url), color = sky)
                     }
                 }
             },
@@ -1570,16 +1584,17 @@ private fun AppSettingsContent(
                 TextButton(onClick = {
                     val valid = validateHttpsJsonUrl(draft)
                     if (valid == null) {
-                        errorText = "Нужна корректная HTTPS-ссылка без пробелов"
+                        errorText = appText(R.string.msg_enter_a_valid_https_url_without)
                     } else {
-                        AppSettingsStore.setUncensorUrl(valid)
-                        urlDialogOpen = false
-                        onShowToast("Адрес базы обновлён")
+                        AppSettingsStore.setUncensorUrl(valid) {
+                            urlDialogOpen = false
+                            onShowToast(appText(R.string.msg_database_url_updated))
+                        }
                     }
-                }) { Text("Сохранить") }
+                }) { Text(appText(R.string.msg_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { urlDialogOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { urlDialogOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -1587,22 +1602,22 @@ private fun AppSettingsContent(
     if (confirmResetOpen) {
         AlertDialog(
             onDismissRequest = { confirmResetOpen = false },
-            title = { Text("Сбросить настройки «Приложения»?") },
+            title = { Text(appText(R.string.msg_reset_app_settings)) },
             text = {
                 Text(
-                    "Вернутся стандартные значения шторки, стартовой вкладки, расцензуривания, синхронизации и кэша. " +
-                        "Аккаунты, избранное и очередь останутся нетронутыми."
+                    appText(R.string.msg_notification_behavior_start_tab_uncensored_playback)
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmResetOpen = false
-                    AppSettingsStore.resetAppSection()
-                    onShowToast("Настройки раздела сброшены")
-                }) { Text("Сбросить") }
+                    AppSettingsStore.resetAppSection() {
+                        onShowToast(appText(R.string.msg_section_settings_reset))
+                    }
+                }) { Text(appText(R.string.msg_reset)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmResetOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmResetOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -1616,15 +1631,15 @@ private fun PlaybackSettingsContent(
     var confirmResetOpen by remember { mutableStateOf(false) }
 
     // 0. Качество звука (битрейт Яндекса)
-    SettingsSectionCard(title = "Качество звука") {
+    SettingsSectionCard(title = appText(R.string.msg_audio_quality)) {
         Text(
-            text = "Битрейт Яндекс Музыки",
+            text = appText(R.string.msg_yandex_music_bitrate),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
-            text = settings.audioQuality.hint + ". Применяется к прослушиванию и скачиванию в Music/Duet (VK отдаёт фиксированный поток).",
+            text = appText(R.string.msg_applies_to_streaming_and_downloads_to, settings.audioQuality.hint),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 16.sp
@@ -1650,20 +1665,20 @@ private fun PlaybackSettingsContent(
     }
 
     // 1. Выравнивание громкости
-    SettingsSectionCard(title = "Выравнивание громкости") {
+    SettingsSectionCard(title = appText(R.string.msg_volume_leveling)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Выравнивать громкость",
+                    text = appText(R.string.msg_normalize_volume),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Яндекс — по точным замерам r128 из API, VK — по ручному балансу. Без рывков посреди песни.",
+                    text = appText(R.string.msg_uses_yandex_r128_measurements_and_a),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1677,7 +1692,7 @@ private fun PlaybackSettingsContent(
 
         if (settings.normalizeVolume) {
             Text(
-                text = "Целевой уровень громкости",
+                text = appText(R.string.msg_target_loudness),
                 color = sub,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 10.dp)
@@ -1710,7 +1725,7 @@ private fun PlaybackSettingsContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Баланс громкости VK: ${formatDb(balance)}",
+                    text = appText(R.string.msg_vk_volume_offset, formatDb(balance)),
                     color = ink,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -1718,12 +1733,12 @@ private fun PlaybackSettingsContent(
                 )
                 if (kotlin.math.abs(settings.vkBalanceDb) > 0.05f) {
                     TextButton(onClick = { AppSettingsStore.setVkBalanceDb(0f) }) {
-                        Text("0 дБ", color = sky)
+                        Text(appText(R.string.msg_0_db), color = sky)
                     }
                 }
             }
             Text(
-                text = "Подстройте один раз, если треки VK звучат тише или громче Яндекса",
+                text = appText(R.string.msg_adjust_once_if_vk_tracks_sound),
                 color = sub,
                 fontSize = 12.sp
             )
@@ -1743,16 +1758,16 @@ private fun PlaybackSettingsContent(
     EqualizerCard(settings)
 
     // 3. Переходы и скорость
-    SettingsSectionCard(title = "Переходы и скорость") {
+    SettingsSectionCard(title = appText(R.string.msg_transitions_and_speed)) {
         Text(
-            text = "Мягкий переход между треками",
+            text = appText(R.string.msg_smooth_transitions),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
-            text = if (settings.softTransitionSec == 0) "Выключен — треки переключаются сразу"
-            else "Плавное затухание в конце и нарастание в начале за ${settings.softTransitionSec} с",
+            text = if (settings.softTransitionSec == 0) appText(R.string.msg_off_switch_tracks_immediately)
+            else appText(R.string.msg_fade_out_and_back_in_over, settings.softTransitionSec),
             color = sub,
             fontSize = 12.sp
         )
@@ -1770,7 +1785,7 @@ private fun PlaybackSettingsContent(
                     onClick = { AppSettingsStore.setSoftTransitionSec(sec) },
                     label = {
                         Text(
-                            text = if (sec == 0) "Выкл" else "$sec с",
+                            text = if (sec == 0) appText(R.string.msg_off) else appText(R.string.msg_s, sec),
                             color = if (selected) paper else sky
                         )
                     },
@@ -1783,7 +1798,7 @@ private fun PlaybackSettingsContent(
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
-            text = "Скорость воспроизведения",
+            text = appText(R.string.msg_playback_speed),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
@@ -1815,13 +1830,13 @@ private fun PlaybackSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Пропуск тишины",
+                    text = appText(R.string.msg_skip_silence),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Убирает длинные пустые паузы в начале и конце записей",
+                    text = appText(R.string.msg_skip_long_silent_gaps_at_the),
                     color = sub,
                     fontSize = 12.sp
                 )
@@ -1834,9 +1849,9 @@ private fun PlaybackSettingsContent(
     }
 
     // 4. Текст песни
-    SettingsSectionCard(title = "Текст песни") {
+    SettingsSectionCard(title = appText(R.string.msg_lyrics_149)) {
         Text(
-            text = "Автопрокрутка к текущей строчке",
+            text = appText(R.string.msg_auto_scroll_to_current_line),
             color = ink,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
@@ -1874,13 +1889,13 @@ private fun PlaybackSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Не гасить экран на тексте песни",
+                    text = appText(R.string.msg_keep_screen_on_for_lyrics),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Экран остаётся включённым, пока открыт экран текста песни",
+                    text = appText(R.string.msg_keep_the_screen_awake_while_viewing),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1893,21 +1908,45 @@ private fun PlaybackSettingsContent(
         }
     }
 
+    SettingsSectionCard(title = stringResource(R.string.wave_pref), target = appText(R.string.msg_track_radio_source),
+        revealContent = true) {
+        for (option in TrackWaveSource.entries) {
+            val label = when (option) {
+                TrackWaveSource.SAME -> stringResource(R.string.wave_same)
+                TrackWaveSource.YANDEX -> stringResource(R.string.stats_ya)
+                TrackWaveSource.VK -> "VK"
+                TrackWaveSource.ASK -> stringResource(R.string.wave_ask)
+            }
+            val selected = settings.trackWaveSource == option
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton) {
+                    AppSettingsStore.setTrackWaveSource(option)
+                }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = selected, onClick = null)
+                Text(label, Modifier.padding(start = 12.dp), color = ink)
+            }
+        }
+        Text(stringResource(R.string.wave_pref_hint), color = sub, style = MaterialTheme.typography.bodySmall)
+        if (settings.trackWaveSource == TrackWaveSource.SAME) {
+            Text(stringResource(R.string.wave_auto_hint), color = sub, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+
     // 5. Наушники, автоподмена, рекомендации и сброс
-    SettingsSectionCard(title = "Поведение") {
+    SettingsSectionCard(title = appText(R.string.msg_behavior)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Автоплей похожих треков",
+                    text = appText(R.string.msg_autoplay_similar_tracks),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Когда очередь доходит до конца, Дуэт автоматически подбирает похожие треки по последней песне",
+                    text = appText(R.string.msg_when_the_queue_ends_duet_automatically),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1927,13 +1966,13 @@ private fun PlaybackSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Скрывать дубликаты в «Избранном»",
+                    text = appText(R.string.msg_hide_duplicates_in_favorites),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Прячет одинаковые песни (±5 с) из разных сервисов в общем списке «Все», оставляя лучшую копию",
+                    text = appText(R.string.msg_show_the_best_copy_of_each),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1973,13 +2012,13 @@ private fun PlaybackSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Автоподмена недоступных треков",
+                    text = appText(R.string.msg_automatically_replace_unavailable_tracks),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Если песня недоступна или не открылась в одном сервисе, Дуэт поищет точную копию во втором подключённом сервисе (±5 с)",
+                    text = appText(R.string.msg_if_a_song_is_unavailable_or),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -1999,13 +2038,13 @@ private fun PlaybackSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Пауза при отключении наушников",
+                    text = appText(R.string.msg_pause_when_headphones_disconnect),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Автоматически ставить на паузу при отключении Bluetooth или проводных наушников",
+                    text = appText(R.string.msg_pause_automatically_when_bluetooth_or_wired),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -2020,13 +2059,13 @@ private fun PlaybackSettingsContent(
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
-            text = "О настройке «Меньше ИИ» в Яндексе",
+            text = appText(R.string.msg_about_the_less_ai_option_in),
             color = ink,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
-            text = "Яндекс хранит этот переключатель на сервере без открытого API. Включите «Меньше ИИ» один раз в официальном приложении Яндекс Музыки — и «Моя волна» в Дуэте автоматически будет учитывать это для вашего аккаунта.",
+            text = appText(R.string.msg_yandex_stores_this_setting_on_its),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -2037,29 +2076,29 @@ private fun PlaybackSettingsContent(
             onClick = { confirmResetOpen = true },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
-            Text("Сбросить настройки раздела")
+            Text(appText(R.string.msg_reset_section_settings))
         }
     }
 
     if (confirmResetOpen) {
         AlertDialog(
             onDismissRequest = { confirmResetOpen = false },
-            title = { Text("Сбросить настройки «Воспроизведения»?") },
+            title = { Text(appText(R.string.msg_reset_playback_settings)) },
             text = {
                 Text(
-                    "Отключатся выравнивание громкости, эквалайзер, мягкий переход и пропуск тишины, " +
-                        "скорость вернётся на 1×. Очередь и аккаунты не затронутся."
+                    appText(R.string.msg_volume_leveling_equalizer_smooth_transitions_and)
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmResetOpen = false
-                    AppSettingsStore.resetPlaybackSection()
-                    onShowToast("Настройки воспроизведения сброшены")
-                }) { Text("Сбросить") }
+                    AppSettingsStore.resetPlaybackSection() {
+                        onShowToast(appText(R.string.msg_playback_settings_reset))
+                    }
+                }) { Text(appText(R.string.msg_reset)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmResetOpen = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmResetOpen = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -2095,59 +2134,59 @@ private fun DiagnosticsSettingsContent(
     val r128Count = remember(audio, library?.tracks?.size) { Sources.loudness.size() }
 
     // 1. Живая диагностика звука
-    SettingsSectionCard(title = "Живая диагностика звука") {
+    SettingsSectionCard(title = appText(R.string.msg_live_audio_diagnostics)) {
         val sourceText = when {
-            audio.isSample -> "Проба звука (WAV)"
+            audio.isSample -> appText(R.string.msg_sound_test_wav)
             audio.activeSource != null -> audio.activeSource!!.label
-            else -> "Нет активного трека"
+            else -> appText(R.string.msg_no_active_track)
         }
-        DiagRow("Источник", sourceText)
+        DiagRow(appText(R.string.msg_source_458), sourceText)
         DiagRow(
             label = "Audio Offload",
-            value = if (audio.offloadEnabled) "Вкл (аппаратный DSP)" else "Выкл (программный)",
+            value = if (audio.offloadEnabled) appText(R.string.msg_on_hardware_dsp) else appText(R.string.msg_off_software),
             valueColor = if (audio.offloadEnabled) mint else gold
         )
-        DiagRow("Эффекты", "${audio.effectEngine} (session ${audio.audioSessionId})")
+        DiagRow(appText(R.string.msg_effects), "${audio.effectEngine} (session ${audio.audioSessionId})")
         val r128Text = if (audio.r128Lufs != null && audio.r128TruePeak != null) {
             String.format(Locale.US, "i=%.1f LUFS · tp=%.1f dBTP", audio.r128Lufs, audio.r128TruePeak)
         } else {
-            "Нет замера"
+            appText(R.string.msg_not_measured)
         }
-        DiagRow("Замер r128", r128Text)
+        DiagRow(appText(R.string.msg_r128_measurement), r128Text)
         DiagRow(
-            label = "Поправка громкости",
+            label = appText(R.string.msg_volume_adjustment),
             value = if (audio.normalizeActive) {
                 "${formatDb(audio.appliedGainDb)} (boost ${formatDb(audio.boostDb)}, vol ${String.format(Locale.US, "%.2f", audio.playerVolume)})"
             } else {
-                "Выкл (vol ${String.format(Locale.US, "%.2f", audio.playerVolume)})"
+                appText(R.string.msg_off_vol, String.format(Locale.US, "%.2f", audio.playerVolume))
             }
         )
         DiagRow(
-            label = "Режим",
-            value = "${formatSpeed(audio.speed)} · тишина: ${if (audio.skipSilence) "пропуск" else "нет"} · переход: ${audio.softTransitionSec} с"
+            label = appText(R.string.msg_mode),
+            value = appText(R.string.msg_silence_fade_s, formatSpeed(audio.speed), if (audio.skipSilence) appText(R.string.msg_skip) else appText(R.string.msg_no), audio.softTransitionSec)
         )
     }
 
     // 2. Хранилища и кэши
-    SettingsSectionCard(title = "Хранилища и кэши") {
-        DiagRow("Избранное (Room)", trackCountLabel(library?.tracks?.size ?: 0))
-        DiagRow("Очередь плеера", trackCountLabel(queueTrackCount))
-        DiagRow("Кэш r128", trackCountLabel(r128Count))
+    SettingsSectionCard(title = appText(R.string.msg_storage_and_caches)) {
+        DiagRow(appText(R.string.msg_favorites_room), trackCountLabel(library?.tracks?.size ?: 0))
+        DiagRow(appText(R.string.msg_player_queue), trackCountLabel(queueTrackCount))
+        DiagRow(appText(R.string.msg_r128_cache), trackCountLabel(r128Count))
         DiagRow(
-            label = "База расцензуривания",
-            value = "${if (uncensor.enabled) "Вкл" else "Выкл"} · ${trackCountLabel(uncensor.trackCount)}"
+            label = appText(R.string.msg_uncensored_track_database),
+            value = "${if (uncensor.enabled) appText(R.string.msg_on) else appText(R.string.msg_off)} · ${trackCountLabel(uncensor.trackCount)}"
         )
-        DiagRow("Кэш обложек", "${formatBytes(coverBytes)} из ${settings.coverCacheLimitMb} МБ")
-        DiagRow("Скачано (Music/Duet)", "${trackCountLabel(downloads.doneCount)} · ${formatBytes(downloads.totalBytes)}")
-        DiagRow("Локальные файлы", "${trackCountLabel(localState.tracks.size)} (${localState.folders.size} папок)")
-        DiagRow("Свои плейлисты Дуэта", "$duetPlaylistCount")
-        DiagRow("Скрыто в волне VK", "$vkDislikedCount")
+        DiagRow(appText(R.string.msg_artwork_cache), appText(R.string.msg_of_mb, formatBytes(coverBytes), settings.coverCacheLimitMb))
+        DiagRow(appText(R.string.msg_downloaded_music_duet), "${trackCountLabel(downloads.doneCount)} · ${formatBytes(downloads.totalBytes)}")
+        DiagRow(appText(R.string.msg_local_files), appText(R.string.msg_folders, trackCountLabel(localState.tracks.size), localState.folders.size))
+        DiagRow(appText(R.string.msg_your_duet_playlists), "$duetPlaylistCount")
+        DiagRow(appText(R.string.msg_hidden_in_vk_radio), "$vkDislikedCount")
     }
 
     // 3. Тестовый звук
-    SettingsSectionCard(title = "Тестовый звук") {
+    SettingsSectionCard(title = appText(R.string.msg_test_audio)) {
         Text(
-            text = "Четыре встроенных 12-секундных синтезированных мелодии без интернета и аккаунтов. Удобно проверять эквалайзер, шторку и паузу. Сохранённая очередь в Room не затирается.",
+            text = appText(R.string.msg_four_built_in_12_second_synthesized),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -2161,14 +2200,14 @@ private fun DiagnosticsSettingsContent(
         ) {
             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Запустить пробу звука (4 × 12 с)", fontWeight = FontWeight.SemiBold)
+            Text(appText(R.string.msg_start_sound_test_4_12_s), fontWeight = FontWeight.SemiBold)
         }
     }
 
     // 4. Журнал событий и баг-репорт
-    SettingsSectionCard(title = "Журнал и баг-репорт") {
+    SettingsSectionCard(title = appText(R.string.msg_log_and_bug_report)) {
         Text(
-            text = "В отчёт не попадают пароли, токены, куки, ссылки потоков и названия личных треков — его безопасно прикреплять к GitHub Issue.",
+            text = appText(R.string.msg_the_report_excludes_passwords_tokens_cookies),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -2202,24 +2241,24 @@ private fun DiagnosticsSettingsContent(
                     )
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     clipboard?.setPrimaryClip(ClipData.newPlainText("Duet Diagnostics", report))
-                    onShowToast("Отчёт скопирован в буфер обмена")
+                    onShowToast(appText(R.string.msg_report_copied_to_clipboard))
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Text("Скопировать отчёт", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                Text(appText(R.string.msg_copy_report), maxLines = 1, fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(
                 enabled = events.isNotEmpty(),
                 onClick = {
                     DiagnosticsLog.clear()
-                    onShowToast("Журнал очищен")
+                    onShowToast(appText(R.string.msg_log_cleared))
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                Text("Очистить", maxLines = 1)
+                Text(appText(R.string.msg_clear), maxLines = 1)
             }
         }
 
@@ -2232,7 +2271,7 @@ private fun DiagnosticsSettingsContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (events.isEmpty()) {
-                Text("Событий пока нет", color = sub, fontSize = 12.sp)
+                Text(appText(R.string.msg_no_events_yet), color = sub, fontSize = 12.sp)
             } else {
                 events.asReversed().take(25).forEach { ev ->
                     Text(
@@ -2251,7 +2290,7 @@ private fun DiagnosticsSettingsContent(
         onClick = onHideDiagnostics,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     ) {
-        Text("Скрыть раздел диагностики")
+        Text(appText(R.string.msg_hide_diagnostics))
     }
 }
 
@@ -2284,11 +2323,13 @@ private fun DiagRow(
 }
 
 @Composable
-private fun SettingsSectionCard(
+internal fun SettingsSectionCard(
     title: String,
+    target: String = title,
+    revealContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val highlighted = LocalSectionTarget.current == title
+    val highlighted = LocalSectionTarget.current == target
     val requester = remember { BringIntoViewRequester() }
     LaunchedEffect(highlighted) {
         if (highlighted) {
@@ -2299,6 +2340,7 @@ private fun SettingsSectionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (revealContent) Modifier.bringIntoViewRequester(requester) else Modifier)
             .background(if (highlighted) LocalDuetColors.current.selected else panel, rounded)
             .padding(16.dp)
     ) {
@@ -2307,7 +2349,7 @@ private fun SettingsSectionCard(
             color = sky,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.bringIntoViewRequester(requester).padding(bottom = 10.dp)
+            modifier = (if (revealContent) Modifier else Modifier.bringIntoViewRequester(requester)).padding(bottom = 10.dp)
         )
         content()
     }
@@ -2315,20 +2357,20 @@ private fun SettingsSectionCard(
 
 @Composable
 internal fun EqualizerCard(settings: AppSettings) {
-    SettingsSectionCard(title = "Эквалайзер (5 полос)") {
+    SettingsSectionCard(title = appText(R.string.msg_5_band_equalizer)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Включить эквалайзер",
+                    text = appText(R.string.msg_enable_equalizer),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Встроенный лимитер защищает от хрипов. В выключенном состоянии не тратит батарею.",
+                    text = appText(R.string.msg_a_built_in_limiter_prevents_clipping),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -2342,7 +2384,7 @@ internal fun EqualizerCard(settings: AppSettings) {
 
         if (settings.eqEnabled) {
             Text(
-                text = "Пресеты",
+                text = appText(R.string.msg_presets),
                 color = sub,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 10.dp)
@@ -2404,7 +2446,7 @@ internal fun EqualizerCard(settings: AppSettings) {
                     onClick = { AppSettingsStore.setEqPreset(EqPreset.FLAT) },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp)
                 ) {
-                    Text("Выровнять в 0 дБ")
+                    Text(appText(R.string.msg_reset_to_0_db))
                 }
             }
         }

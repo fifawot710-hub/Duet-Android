@@ -8,7 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
-class MusicCheckTest {
+class MusicCheckTest : app.duet.mobile.LocalizedTest() {
     @Test fun audioRefusedDoesNotEraseSuccessOrUseGuestToAuthorize() = runBlocking {
         val report = checkMusic({true},{true},{throw YandexFailure(403,"forbidden")},{Offer.PREVIEW})
         assertNull(report.result)

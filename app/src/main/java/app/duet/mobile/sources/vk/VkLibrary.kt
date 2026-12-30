@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.vk
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Track
 import app.duet.mobile.database.FetchedLibrary
 import kotlinx.coroutines.CancellationException
@@ -25,14 +28,14 @@ internal suspend fun loadVkCollection(fetch: suspend (Int) -> VkAudioPage): List
         val page = fetch(offset)
         val before = result.size
         for (track in page.tracks) result.putIfAbsent(track.id, track)
-        if (page.received !in 0..VK_PAGE_SIZE) throw java.io.IOException("Неверный размер страницы VK")
+        if (page.received !in 0..VK_PAGE_SIZE) throw java.io.IOException(appText(R.string.msg_invalid_vk_page_size))
         offset += page.received
         if (offset >= page.total) return result.values.toList()
         if (page.received == 0 || (page.tracks.isNotEmpty() && result.size == before)) {
-            throw java.io.IOException("VK вернул неполную подборку. Повторите загрузку.")
+            throw java.io.IOException(appText(R.string.msg_vk_returned_an_incomplete_list_try))
         }
     }
-    throw java.io.IOException("В подборке VK больше ${MAX_PAGES * VK_PAGE_SIZE} треков")
+    throw java.io.IOException(appText(R.string.msg_more_than_tracks_in_vk_collection, MAX_PAGES * VK_PAGE_SIZE))
 }
 
 /** The counter can include unavailable tracks. Never use global tolerance to excuse

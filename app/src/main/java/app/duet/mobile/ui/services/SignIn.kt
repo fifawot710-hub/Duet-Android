@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.services
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.util.Log
@@ -91,7 +94,7 @@ internal fun SignInPage(signIn: SignIn, close: () -> Unit) {
             if (signIn.service.permits(url) && !signIn.done.isCompleted) when (signIn.service) {
                 Source.YANDEX -> {
                     extractToken(url)?.let { settle(SignedIn.Token(it)) }
-                    if (REFUSED.containsMatchIn(url)) refuse("Яндекс отклонил вход")
+                    if (REFUSED.containsMatchIn(url)) refuse(appText(R.string.msg_yandex_rejected_sign_in))
                 }
                 Source.VK -> if (vkSignedIn(url)) {
                     getAuthCookies()?.let { settle(SignedIn.Cookies(it)) }
@@ -109,10 +112,10 @@ internal fun SignInPage(signIn: SignIn, close: () -> Unit) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { settle(null) }) { Icon(Icons.Default.Close, "Закрыть") }
+            IconButton(onClick = { settle(null) }) { Icon(Icons.Default.Close, appText(R.string.msg_close)) }
             Text(host, Modifier.weight(1f), maxLines = 1)
             IconButton(onClick = { error = null; browser?.loadUrl(startPage) }) {
-                Icon(Icons.Default.Refresh, "Вернуться на начальную страницу")
+                Icon(Icons.Default.Refresh, appText(R.string.msg_back_to_start_page))
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -202,7 +205,7 @@ private fun WebView.openSignIn(
             if (!request.isForMainFrame) return scheme !in WEB_SCHEMES
             val url = request.url.toString()
             if (!service.permits(url)) {
-                onError("Переход за пределы сервиса заблокирован.")
+                onError(appText(R.string.msg_links_outside_the_service_are_blocked))
                 return true
             }
             inspect(url)
@@ -211,7 +214,7 @@ private fun WebView.openSignIn(
         override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
             if (!service.permits(url)) {
                 view.stopLoading()
-                onError("Адрес не относится к выбранному сервису.")
+                onError(appText(R.string.msg_this_url_doesn_t_belong_to))
                 return
             }
             loading(url, true)
@@ -231,13 +234,13 @@ private fun WebView.openSignIn(
         override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
             if (request.isForMainFrame) {
                 mark("network-${failure.errorCode}")
-                onError("Ошибка загрузки: ${failure.errorCode}")
+                onError(appText(R.string.msg_loading_error, failure.errorCode))
             }
         }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame && response.statusCode >= 400) {
                 mark("http-${response.statusCode}")
-                onError("Ответ сайта: ${response.statusCode}")
+                onError(appText(R.string.msg_site_response, response.statusCode))
             }
         }
     }

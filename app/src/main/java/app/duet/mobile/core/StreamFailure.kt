@@ -1,5 +1,8 @@
 package app.duet.mobile.core
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import java.io.IOException
 import java.util.concurrent.CancellationException
 
@@ -27,5 +30,5 @@ internal inline fun <T> streamStep(stage: StreamStage, block: () -> T): T = try 
 } catch (e: app.duet.mobile.sources.SessionExpiredError) {
     throw e
 } catch (e: Exception) {
-    throw StreamFailure(stage, "Не удалось подготовить аудио", cause = e)
+    throw StreamFailure(stage, appText(R.string.msg_couldn_t_prepare_audio), cause = e)
 }

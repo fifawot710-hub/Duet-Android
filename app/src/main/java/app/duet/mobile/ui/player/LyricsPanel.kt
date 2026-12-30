@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.settings.ScreenOpt
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.blur
@@ -133,13 +136,13 @@ internal fun LyricsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Close, "Закрыть текст", tint = ink)
+                    Icon(Icons.Default.Close, appText(R.string.msg_close_lyrics), tint = ink)
                 }
                 Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                 ) {
                     Text(
-                        text = state.currentTitle.ifBlank { "Текст песни" },
+                        text = state.currentTitle.ifBlank { appText(R.string.msg_lyrics_149) },
                         color = ink,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -151,7 +154,7 @@ internal fun LyricsPanel(
                         lyrics?.let { l ->
                             if (isNotEmpty()) append(" · ")
                             append(l.source.label)
-                            if (l.synced) append(" · синхр.")
+                            if (l.synced) append(appText(R.string.msg_synced))
                         }
                     }
                     if (subtitle.isNotEmpty()) {
@@ -169,8 +172,8 @@ internal fun LyricsPanel(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        imageVector = if (state.playing) PlayerIcons.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (state.playing) "Пауза" else "Играть",
+                        imageVector = if (state.showPause) PlayerIcons.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (state.showPause) appText(R.string.msg_pause) else appText(R.string.msg_play_135),
                         tint = sky,
                         modifier = Modifier.size(26.dp)
                     )
@@ -180,7 +183,7 @@ internal fun LyricsPanel(
                     enabled = !loading && track != null,
                     modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Default.Refresh, "Обновить текст", tint = sub)
+                    Icon(Icons.Default.Refresh, appText(R.string.msg_refresh_lyrics), tint = sub)
                 }
             }
 
@@ -192,7 +195,7 @@ internal fun LyricsPanel(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator(color = sky)
                             Spacer(Modifier.height(12.dp))
-                            Text("Ищем текст песни…", color = sub, fontSize = 14.sp)
+                            Text(appText(R.string.msg_looking_for_lyrics), color = sub, fontSize = 14.sp)
                         }
                     }
                 }
@@ -214,14 +217,14 @@ internal fun LyricsPanel(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = if (sessionError) "Не удалось получить текст" else "Текст песни не найден",
+                                text = if (sessionError) appText(R.string.msg_couldn_t_load_lyrics) else appText(R.string.msg_lyrics_not_found),
                                 color = ink,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (sessionError) "Проверьте вход в Яндекс Музыку в настройках аккаунтов."
-                                    else "Для этой записи текст пока недоступен.",
+                                text = if (sessionError) appText(R.string.msg_check_your_yandex_music_sign_in)
+                                    else appText(R.string.msg_lyrics_aren_t_available_for_this),
                                 color = sub,
                                 fontSize = 13.sp
                             )
@@ -229,7 +232,7 @@ internal fun LyricsPanel(
                                 onClick = { reloadNonce++ },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Попробовать снова", color = sky)
+                                Text(appText(R.string.msg_try_again), color = sky)
                             }
                         }
                     }
@@ -265,7 +268,7 @@ internal fun LyricsPanel(
                             .padding(vertical = 12.dp)
                     ) {
                         Text(
-                            text = "Синхронизация по строкам недоступна — показан обычный текст",
+                            text = appText(R.string.msg_line_sync_unavailable_showing_plain_lyrics),
                             color = sub,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(bottom = 12.dp)
@@ -428,7 +431,7 @@ private fun SyncedLyricsBody(
                 shadowElevation = 6.dp
             ) {
                 Text(
-                    text = "К текущей строчке",
+                    text = appText(R.string.msg_jump_to_current_line),
                     color = paper,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,

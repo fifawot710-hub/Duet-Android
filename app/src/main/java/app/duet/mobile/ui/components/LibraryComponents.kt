@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.components
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -26,7 +29,7 @@ import app.duet.mobile.ui.theme.tint
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        Text(if (s == Source.VK) "VK" else "Я", color = s.tint.copy(alpha = alpha), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(if (s == Source.VK) "VK" else appText(R.string.msg_yandex_initial), color = s.tint.copy(alpha = alpha), fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -40,8 +43,8 @@ import app.duet.mobile.ui.theme.tint
     ) {
         Text(message, fontSize = 13.sp, lineHeight = 17.sp, color = gold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (accept != null) TextButton(onClick = accept) { Text("Принять") }
-            TextButton(onClick = retry) { Text("Повторить") }
+            if (accept != null) TextButton(onClick = accept) { Text(appText(R.string.msg_accept)) }
+            TextButton(onClick = retry) { Text(appText(R.string.msg_retry)) }
         }
     }
 }

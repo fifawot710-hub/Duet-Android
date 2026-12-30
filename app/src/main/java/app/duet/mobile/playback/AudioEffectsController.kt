@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.os.Build
@@ -33,7 +36,7 @@ internal class AudioEffectsController {
         get() = when {
             dynamics != null -> "DynamicsProcessing"
             legacyEq != null -> "Equalizer (API 26–27)"
-            else -> "Выкл"
+            else -> appText(R.string.msg_off)
         }
 
     fun attachSession(audioSessionId: Int) {

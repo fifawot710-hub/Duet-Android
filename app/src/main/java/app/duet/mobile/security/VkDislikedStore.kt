@@ -39,10 +39,12 @@ internal class VkDislikedStore(
         cached = updated
     }
 
-    fun clear() = synchronized(lock) {
-        cached = LinkedHashSet()
-        runCatching { file.delete() }
-        runCatching { File(file.parentFile, "${file.name}.tmp").delete() }
+    fun clear(): Boolean = synchronized(lock) {
+        runCatching {
+            java.nio.file.Files.deleteIfExists(File(file.parentFile, "${file.name}.tmp").toPath())
+            java.nio.file.Files.deleteIfExists(file.toPath())
+            cached = LinkedHashSet()
+        }.isSuccess
     }
 
     private fun loadLocked(): LinkedHashSet<String> {

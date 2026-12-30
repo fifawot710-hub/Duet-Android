@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.settings
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.ui.theme.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
@@ -28,6 +31,7 @@ import app.duet.mobile.downloads.DOWNLOAD_STATUS_DOWNLOADING
 import app.duet.mobile.downloads.DOWNLOAD_STATUS_FAILED
 import app.duet.mobile.downloads.DOWNLOAD_STATUS_QUEUED
 import app.duet.mobile.downloads.DownloadManager
+import app.duet.mobile.downloads.downloadFailureText
 import app.duet.mobile.local.LocalAudioManager
 import app.duet.mobile.local.LocalFolderMode
 import app.duet.mobile.local.extractDisplayFolderName
@@ -52,6 +56,7 @@ internal fun OfflineSettingsContent(
     onShowToast: (String) -> Unit
 ) {
     val downloads by DownloadManager.state.collectAsStateWithLifecycle()
+    val requestRemoval = rememberDownloadRemoval(onShowToast)
     val localState by LocalAudioManager.state.collectAsStateWithLifecycle()
     val net by NetworkMonitor.status.collectAsStateWithLifecycle()
 
@@ -81,7 +86,7 @@ internal fun OfflineSettingsContent(
             .padding(16.dp)
     ) {
         Text(
-            text = "Оффлайн-режим",
+            text = appText(R.string.msg_offline_mode),
             color = sky,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
@@ -89,11 +94,11 @@ internal fun OfflineSettingsContent(
         )
 
         val statusBadge = when {
-            settings.offlineMode -> "Включён вручную · играют только треки на телефоне"
-            isOfflineEffective -> "Активен автоматически · нет подключения к сети"
-            !net.isOnline -> "Нет сети · приложение продолжает ждать интернет"
-            net.isWifi -> "Онлайн · Wi-Fi"
-            else -> "Онлайн · мобильная сеть"
+            settings.offlineMode -> appText(R.string.msg_on_manually_music_on_this_device)
+            isOfflineEffective -> appText(R.string.msg_on_automatically_no_network)
+            !net.isOnline -> appText(R.string.msg_no_network_waiting_for_a_connection)
+            net.isWifi -> appText(R.string.msg_online_wi_fi)
+            else -> appText(R.string.msg_online_mobile_data)
         }
         val statusColor = when {
             isOfflineEffective -> mint
@@ -119,13 +124,13 @@ internal fun OfflineSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Оффлайн-режим",
+                    text = appText(R.string.msg_offline_mode),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Показывает только скачанные треки и все локальные папки телефона (удобно в самолёте и поезде)",
+                    text = appText(R.string.msg_show_only_downloads_and_all_local),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -145,13 +150,13 @@ internal fun OfflineSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Автоматически переходить в оффлайн, если нет сети",
+                    text = appText(R.string.msg_go_offline_automatically_when_disconnected),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "По умолчанию выключено — Дуэт всегда пытается подключиться к сервисам. Включите, если хотите автопереход без сети.",
+                    text = appText(R.string.msg_off_by_default_duet_keeps_trying),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -171,13 +176,13 @@ internal fun OfflineSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Играть скачанное вместо интернета",
+                    text = appText(R.string.msg_prefer_downloaded_music),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Если песня уже сохранена в Music/Duet, плеер откроет её с диска без расхода трафика",
+                    text = appText(R.string.msg_play_tracks_saved_in_music_duet),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -198,7 +203,7 @@ internal fun OfflineSettingsContent(
             .padding(16.dp)
     ) {
         Text(
-            text = "Загрузки (Music/Duet)",
+            text = appText(R.string.msg_downloads_music_duet),
             color = sky,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
@@ -211,13 +216,13 @@ internal fun OfflineSettingsContent(
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                    text = "Скачивать только по Wi-Fi",
+                    text = appText(R.string.msg_download_over_wi_fi_only),
                     color = ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "Качает спокойно по 2 трека одновременно, чтобы не ловить ограничения сервисов",
+                    text = appText(R.string.msg_downloads_two_tracks_at_a_time),
                     color = sub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -238,22 +243,23 @@ internal fun OfflineSettingsContent(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = "Скачано: ${trackCountLabel(downloads.doneCount)} · ${formatBytes(downloads.totalBytes)}",
+                text = appText(R.string.msg_downloaded_175, trackCountLabel(downloads.doneCount), formatBytes(downloads.totalBytes)),
                 color = ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "Папка: Music/Duet (Яндекс MP3 и VK расшифрованный MP3/AAC + обложки и тексты)",
+                text = appText(R.string.msg_folder_music_duet_yandex_mp3_decoded),
                 color = sub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp
             )
             if (downloads.activeCount > 0) {
                 val queueLine = when {
-                    downloads.waitingForWifi -> "В очереди: ${downloads.activeCount} · ждёт Wi-Fi"
-                    downloads.paused -> downloads.pauseReason ?: "В очереди: ${downloads.activeCount} · на паузе"
-                    else -> "Скачивается сейчас: ${downloads.activeCount} в очереди"
+                    settings.offlineMode -> appText(R.string.msg_queued_paused, downloads.activeCount)
+                    downloads.waitingForWifi -> appText(R.string.msg_queued_waiting_for_wi_fi, downloads.activeCount)
+                    downloads.paused -> downloads.pauseReason ?: appText(R.string.msg_queued_paused, downloads.activeCount)
+                    else -> appText(R.string.msg_downloading_queued, downloads.activeCount)
                 }
                 Text(
                     text = queueLine,
@@ -264,7 +270,7 @@ internal fun OfflineSettingsContent(
             }
             if (downloads.failedItems.isNotEmpty()) {
                 Text(
-                    text = "Ошибок загрузки: ${downloads.failedItems.size}",
+                    text = appText(R.string.msg_failed_downloads, downloads.failedItems.size),
                     color = gold,
                     fontSize = 12.sp
                 )
@@ -282,25 +288,25 @@ internal fun OfflineSettingsContent(
                         colors = ButtonDefaults.buttonColors(containerColor = sky, contentColor = paper),
                         modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                     ) {
-                        Text("Продолжить", fontWeight = FontWeight.SemiBold)
+                        Text(appText(R.string.msg_resume), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     OutlinedButton(
                         onClick = { DownloadManager.pauseAll() },
                         modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                     ) {
-                        Text("Пауза")
+                        Text(appText(R.string.msg_pause))
                     }
                 }
                 OutlinedButton(
                     onClick = {
                         DownloadManager.cancelPendingAndFailed { ok ->
-                            onShowToast(if (ok) "Очередь загрузок отменена" else "Не удалось отменить всю очередь")
+                            onShowToast(if (ok) appText(R.string.msg_download_queue_canceled) else appText(R.string.msg_couldn_t_cancel_the_entire_queue))
                         }
                     },
                     modifier = Modifier.heightIn(min = 44.dp)
                 ) {
-                    Text("Отменить")
+                    Text(appText(R.string.msg_cancel_184))
                 }
             }
         }
@@ -311,7 +317,7 @@ internal fun OfflineSettingsContent(
                 onClick = { DownloadManager.retryAllFailed() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
             ) {
-                Text("Повторить неудавшиеся (${downloads.failedItems.size})", color = sky)
+                Text(appText(R.string.msg_retry_failed, downloads.failedItems.size), color = sky)
             }
         }
 
@@ -324,13 +330,13 @@ internal fun OfflineSettingsContent(
                     onClick = { showDownloadsList = !showDownloadsList },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                 ) {
-                    Text(if (showDownloadsList) "Скрыть список" else "Список (${downloads.items.size})")
+                    Text(if (showDownloadsList) appText(R.string.msg_hide_list) else appText(R.string.msg_show_list, downloads.items.size))
                 }
                 OutlinedButton(
                     onClick = { confirmClearDownloads = true },
                     modifier = Modifier.heightIn(min = 44.dp)
                 ) {
-                    Text("Удалить всё", color = alertInk)
+                    Text(appText(R.string.msg_delete_all), color = alertInk)
                 }
             }
         }
@@ -360,10 +366,10 @@ internal fun OfflineSettingsContent(
                             DOWNLOAD_STATUS_DONE -> "${row.artist} · ${formatBytes(row.sizeBytes)}"
                             DOWNLOAD_STATUS_DOWNLOADING -> {
                                 val pct = ((prog ?: 0f) * 100f).toInt()
-                                "${row.artist} · скачивание $pct%"
+                                appText(R.string.msg_downloading, row.artist, pct)
                             }
-                            DOWNLOAD_STATUS_QUEUED -> "${row.artist} · в очереди"
-                            DOWNLOAD_STATUS_FAILED -> row.error ?: "Ошибка загрузки"
+                            DOWNLOAD_STATUS_QUEUED -> appText(R.string.msg_queued, row.artist)
+                            DOWNLOAD_STATUS_FAILED -> downloadFailureText(row.error)
                             else -> row.artist
                         }
                         Text(
@@ -390,24 +396,20 @@ internal fun OfflineSettingsContent(
                             onClick = { DownloadManager.retry(row.trackKey) },
                             modifier = Modifier.size(40.dp)
                         ) {
-                            Icon(Icons.Default.Refresh, "Повторить", tint = sky, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, appText(R.string.msg_retry), tint = sky, modifier = Modifier.size(18.dp))
                         }
                     }
                     IconButton(
-                        onClick = {
-                            DownloadManager.remove(row.trackKey) { ok ->
-                                if (!ok) onShowToast("Не удалось удалить файл. Повторите удаление.")
-                            }
-                        },
+                        onClick = { requestRemoval(row.trackKey) },
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Default.Close, "Удалить загрузку", tint = sub, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Close, appText(R.string.msg_delete_download), tint = sub, modifier = Modifier.size(18.dp))
                     }
                 }
             }
             if (downloads.items.size > 40) {
                 Text(
-                    text = "Показаны последние 40 из ${downloads.items.size}",
+                    text = appText(R.string.msg_showing_the_latest_40_of, downloads.items.size),
                     color = sub,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 4.dp)
@@ -424,14 +426,14 @@ internal fun OfflineSettingsContent(
             .padding(16.dp)
     ) {
         Text(
-            text = "Локальные папки телефона",
+            text = appText(R.string.msg_folders_on_this_device),
             color = sky,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Text(
-            text = "Добавьте папки со своими MP3/FLAC/M4A. Для каждой папки можно выбрать: показывать всегда рядом с VK и Яндексом, или только в оффлайн-режиме (чтобы не плодить дубли). Папка Music/Duet пропускается автоматически.",
+            text = appText(R.string.msg_add_folders_with_mp3_flac_or),
             color = sub,
             fontSize = 12.sp,
             lineHeight = 16.sp,
@@ -453,19 +455,19 @@ internal fun OfflineSettingsContent(
             ) {
                 Icon(PlayerIcons.Folder, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Добавить папку", fontWeight = FontWeight.SemiBold)
+                Text(appText(R.string.msg_add_folder), fontWeight = FontWeight.SemiBold)
             }
             if (localState.folders.isNotEmpty()) {
                 OutlinedButton(
                     enabled = !localState.scanning,
                     onClick = {
                         LocalAudioManager.rescanAll { total ->
-                            onShowToast(if (total == null) "Не все папки прочитаны. Для них оставлен прежний список." else "Найдено локальных треков: $total")
+                            onShowToast(if (total == null) appText(R.string.msg_some_folders_couldn_t_be_read) else appText(R.string.msg_local_tracks_found, total))
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Icon(Icons.Default.Refresh, "Пересканировать", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Refresh, appText(R.string.msg_rescan), modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -502,22 +504,24 @@ internal fun OfflineSettingsContent(
                             IconButton(
                                 onClick = {
                                     LocalAudioManager.rescanFolder(folder.treeUri) { n ->
-                                        onShowToast(if (n == null) "Не удалось прочитать папку. Оставлен прежний список." else "${folder.displayName}: ${trackCountLabel(n)}")
+                                        onShowToast(if (n == null) appText(R.string.msg_couldn_t_read_this_folder_the) else "${folder.displayName}: ${trackCountLabel(n)}")
                                     }
                                 },
                                 enabled = !localState.scanning,
                                 modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Default.Refresh, "Обновить папку", tint = sky, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Refresh, appText(R.string.msg_refresh_folder), tint = sky, modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = {
-                                    LocalAudioManager.removeFolder(folder.treeUri)
-                                    onShowToast("Папка «${folder.displayName}» убрана из Дуэта")
+                                    LocalAudioManager.removeFolder(folder.treeUri) { ok ->
+                                        onShowToast(if (ok) appText(R.string.msg_removed_from_duet, folder.displayName)
+                                            else appText(R.string.action_clear_failed))
+                                    }
                                 },
                                 modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Default.Close, "Убрать папку", tint = sub, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Close, appText(R.string.msg_remove_folder), tint = sub, modifier = Modifier.size(18.dp))
                             }
                         }
 
@@ -544,13 +548,13 @@ internal fun OfflineSettingsContent(
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = ink.copy(alpha = 0.07f))
 
         Text(
-            text = "Отсекать короткие звуки и рингтоны",
+            text = appText(R.string.msg_skip_short_sounds_and_ringtones),
             color = ink,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
-            text = "Игнорировать файлы короче выбранного порога при сканировании папок",
+            text = appText(R.string.msg_ignore_files_shorter_than_the_selected),
             color = sub,
             fontSize = 12.sp
         )
@@ -568,7 +572,7 @@ internal fun OfflineSettingsContent(
                     },
                     label = {
                         Text(
-                            text = if (sec == 0) "Выкл" else "от $sec с",
+                            text = if (sec == 0) appText(R.string.msg_off) else appText(R.string.msg_s_or_longer, sec),
                             color = if (selected) paper else sky
                         )
                     },
@@ -585,11 +589,11 @@ internal fun OfflineSettingsContent(
         var chosenMode by remember(pickedUri) { mutableStateOf(LocalFolderMode.ALWAYS_IN_LIBRARY) }
         AlertDialog(
             onDismissRequest = { pendingFolderUri = null },
-            title = { Text("Папка «$folderTitle»") },
+            title = { Text(appText(R.string.msg_folder, folderTitle)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Как показывать треки из этой папки?",
+                        appText(R.string.msg_when_should_tracks_from_this_folder),
                         color = sub,
                         fontSize = 13.sp
                     )
@@ -622,11 +626,11 @@ internal fun OfflineSettingsContent(
                         LocalAudioManager.addFolder(uri, chosenMode) { msg -> onShowToast(msg) }
                     }
                 ) {
-                    Text("Добавить", color = mint, fontWeight = FontWeight.SemiBold)
+                    Text(appText(R.string.msg_add), color = mint, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingFolderUri = null }) { Text("Отмена") }
+                TextButton(onClick = { pendingFolderUri = null }) { Text(appText(R.string.msg_cancel)) }
             }
         )
     }
@@ -634,11 +638,10 @@ internal fun OfflineSettingsContent(
     if (confirmClearDownloads) {
         AlertDialog(
             onDismissRequest = { confirmClearDownloads = false },
-            title = { Text("Удалить все скачанные треки?") },
+            title = { Text(appText(R.string.msg_delete_all_downloaded_tracks)) },
             text = {
                 Text(
-                    "Будут удалены все ${trackCountLabel(downloads.doneCount)} (${formatBytes(downloads.totalBytes)}) " +
-                        "из папки Music/Duet. Ваши собственные локальные папки телефона не затронутся."
+                    appText(R.string.msg_this_will_delete_all, trackCountLabel(downloads.doneCount), formatBytes(downloads.totalBytes))
                 )
             },
             confirmButton = {
@@ -646,16 +649,50 @@ internal fun OfflineSettingsContent(
                     onClick = {
                         confirmClearDownloads = false
                         DownloadManager.removeAll { ok ->
-                            onShowToast(if (ok) "Все загрузки удалены" else "Часть загрузок не удалена. Повторите удаление.")
+                            onShowToast(if (ok) appText(R.string.msg_all_downloads_deleted) else appText(R.string.msg_some_downloads_couldn_t_be_deleted))
                         }
                     }
                 ) {
-                    Text("Удалить", color = alertInk)
+                    Text(appText(R.string.msg_delete), color = alertInk)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearDownloads = false }) { Text("Отмена") }
+                TextButton(onClick = { confirmClearDownloads = false }) { Text(appText(R.string.msg_cancel)) }
             }
         )
+    }
+}
+
+@Composable
+internal fun rememberDownloadRemoval(message: (String) -> Unit): (String) -> Unit {
+    var pending by remember { mutableStateOf<app.duet.mobile.database.DownloadedTrackRow?>(null) }
+    fun remove(row: app.duet.mobile.database.DownloadedTrackRow, confirmedUri: String?) {
+        DownloadManager.remove(row.trackKey, confirmedUri) { ok ->
+            message(if (ok) appText(R.string.msg_removed_download, row.title)
+                else appText(R.string.msg_couldn_t_delete_the_file_try))
+        }
+    }
+    pending?.let { row ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(appText(R.string.download_delete_title)) },
+            text = { Text(appText(R.string.download_delete_body, row.title, row.artist)) },
+            confirmButton = {
+                TextButton(onClick = { pending = null; remove(row, row.fileUri) }) {
+                    Text(appText(R.string.msg_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text(appText(R.string.msg_cancel)) }
+            }
+        )
+    }
+    return { key ->
+        val row = DownloadManager.state.value.byTrackKey[key]
+        when {
+            row == null -> message(appText(R.string.msg_couldn_t_delete_the_file_try))
+            row.status == DOWNLOAD_STATUS_DONE || row.fileUri.isNotBlank() -> pending = row
+            else -> remove(row, null)
+        }
     }
 }

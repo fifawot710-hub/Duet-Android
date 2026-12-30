@@ -6,7 +6,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-class VkClientRetryTest {
+class VkClientRetryTest : app.duet.mobile.LocalizedTest() {
     @Test fun retriesOnceWithFreshTokenWhenIpChangesAfterVpnToggle() {
         var tokenSeq = 0
         var apiCalls = 0

@@ -39,8 +39,10 @@ import app.duet.mobile.playback.StreamCatalog
 import app.duet.mobile.playback.StreamTrackMeta
 import app.duet.mobile.playback.TrackRescueRegistry
 import app.duet.mobile.playback.WaveEngine
+import app.duet.mobile.playback.TrackWaveSource
 import app.duet.mobile.playback.WaveStatus
 import app.duet.mobile.playback.asMediaItem
+import app.duet.mobile.playback.queueOccurrence
 import app.duet.mobile.playback.audioSourcesWithCatalog
 import app.duet.mobile.playback.computeNormalizationGainDb
 import app.duet.mobile.playback.computeSoftFadeMultiplier
@@ -55,7 +57,7 @@ import app.duet.mobile.queue.nextPrefetchIndex
 import app.duet.mobile.queue.previewId
 import app.duet.mobile.queue.shuffleQueue
 import app.duet.mobile.queue.streamSource
-import app.duet.mobile.queue.unshuffleQueue
+import app.duet.mobile.queue.restoreOrder
 import app.duet.mobile.queue.vkId
 import app.duet.mobile.settings.AppSettings
 import app.duet.mobile.settings.AppSettingsStore
@@ -133,8 +135,8 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // The process may start here, without the screens: the sessions have to be attached either way.
-        Sources.init(applicationContext)
         AppSettingsStore.init(applicationContext)
+        Sources.init(applicationContext)
         NetworkMonitor.init(applicationContext)
         DownloadManager.init(applicationContext)
         LocalAudioManager.init(applicationContext)
@@ -182,18 +184,20 @@ class PlaybackService : MediaSessionService() {
                 Sources.connections.value.filter { it.connected }.map { it.service }.toSet()
             },
             fetchYandex = { afterId ->
+                val expected = Sources.yandex.getAccount()
                 try {
                     Sources.yandex.wave(afterId)
                 } catch (e: SessionExpiredError) {
-                    Sources.markExpired(Source.YANDEX)
+                    Sources.markExpired(Source.YANDEX, expected)
                     throw e
                 }
             },
             fetchVk = {
+                val expected = Sources.vk.getAccount()
                 try {
                     Sources.vk.wave()
                 } catch (e: SessionExpiredError) {
-                    Sources.markExpired(Source.VK)
+                    Sources.markExpired(Source.VK, expected)
                     throw e
                 }
             },
@@ -201,18 +205,20 @@ class PlaybackService : MediaSessionService() {
                 Sources.yandex.waveFeedback(event, trackId, playedSec)
             },
             fetchYandexTrackWave = { seedId, afterId ->
+                val expected = Sources.yandex.getAccount()
                 try {
                     Sources.yandex.trackWave(seedId, afterId)
                 } catch (e: SessionExpiredError) {
-                    Sources.markExpired(Source.YANDEX)
+                    Sources.markExpired(Source.YANDEX, expected)
                     throw e
                 }
             },
             fetchVkTrackWave = { seedId, afterId ->
+                val expected = Sources.vk.getAccount()
                 try {
                     Sources.vk.trackWave(seedId, afterId)
                 } catch (e: SessionExpiredError) {
-                    Sources.markExpired(Source.VK)
+                    Sources.markExpired(Source.VK, expected)
                     throw e
                 }
             }
@@ -221,7 +227,7 @@ class PlaybackService : MediaSessionService() {
         val historyDao = db.history()
         // Drain queued writes even if the player service is destroyed immediately after a pause.
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        val historyWrites = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        val historyWrites = CoroutineScope(SupervisorJob() + app.duet.mobile.database.historyDispatcher)
         historyTracker = HistoryTracker(
             isEnabled = { AppSettingsStore.state.value.historyEnabled },
             onCommit = { row ->
@@ -332,6 +338,12 @@ class PlaybackService : MediaSessionService() {
                 updateFadeLoop(player)
                 if (isPlaying) schedulePrefetch(player)
             }
+            // Transient focus loss can leave playWhenReady true while audio is suppressed.
+            // Commit a real pause so session clients stop extrapolating position too.
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS &&
+                    player.playWhenReady) player.pause()
+            }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) {
                     cancelAutoplay()
@@ -367,9 +379,12 @@ class PlaybackService : MediaSessionService() {
                     (snapshotItems(items.size, items::get) as? QueueContent.Persistable)?.items
                 } else null
                 val result = if (original != null) {
-                    val order = shuffleQueue(items, items.indices.random())
+                    val order = shuffleQueue(items, startIndex)
                     MediaSession.MediaItemsWithStartPosition(order, 0, 0L)
                 } else MediaSession.MediaItemsWithStartPosition(items, startIndex, startPositionMs)
+                // Stop radio as part of this replacement. A separate controller command
+                // could arrive after a later request and cancel the wrong station.
+                stopWave()
                 persistence.beforeQueueReplacement(original.orEmpty())
                 return Futures.immediateFuture(result)
             }
@@ -433,15 +448,13 @@ class PlaybackService : MediaSessionService() {
                         if (svc != null && id.isNotBlank()) {
                             runCatching { Track(svc, id, title, artist, duration, coverUrl = cover) }
                                 .getOrNull()
-                                ?.let { startTrackWave(player, it) }
+                                ?.let { seed ->
+                                    val choice = TrackWaveSource.read(args.getString(PlaybackCommands.ARG_TRACK_WAVE_SOURCE))
+                                    if (choice != TrackWaveSource.ASK) startTrackWave(player, seed, choice)
+                                }
                         }
                     }
-                    PlaybackCommands.ACTION_STOP_WAVE -> {
-                        cancelAutoplay()
-                        waveJob?.cancel()
-                        waveEngine.stop()
-                        publishSessionExtras()
-                    }
+                    PlaybackCommands.ACTION_STOP_WAVE -> stopWave()
                     PlaybackCommands.ACTION_WAVE_TUNING_CHANGED -> {
                         refreshWaveAfterTuning(player)
                     }
@@ -682,8 +695,10 @@ class PlaybackService : MediaSessionService() {
                 persistence.endShuffleMutationAndPersist()
             }
         } else {
-            val originalMedia = persistence.originalItemsForUnshuffle.map { it.toQueueSource().asMediaItem() }
-            val (restored, targetIndex) = unshuffleQueue(originalMedia, liveMedia, currentIndex) { it.mediaId }
+            val originalKeys = persistence.originalItemsForUnshuffle.map { it.identity }
+            val (restored, targetIndex) = restoreOrder(originalKeys, liveMedia, currentIndex) {
+                "${it.mediaId}:${it.queueOccurrence}"
+            }
             persistence.beginShuffleMutation(enabled = false, originalOrder = emptyList())
             try {
                 if (currentIndex + 1 < count) player.removeMediaItems(currentIndex + 1, count)
@@ -713,6 +728,13 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun stopWave() {
+        cancelAutoplay()
+        waveJob?.cancel()
+        waveEngine.stop()
+        publishSessionExtras()
+    }
+
     private fun startWave(player: Player, mode: WaveMode) {
         cancelAutoplay()
         waveJob?.cancel()
@@ -725,6 +747,7 @@ class PlaybackService : MediaSessionService() {
             )
             try {
                 val tracks = waveEngine.start(mode)
+                if (!isActive) return@launch
                 val items = tracks.map { it.streamSource().asMediaItem() }
                 if (items.isNotEmpty()) {
                     persistence.beforeQueueReplacement()
@@ -744,7 +767,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun startTrackWave(player: Player, seed: Track) {
+    private fun startTrackWave(player: Player, seed: Track, choice: TrackWaveSource) {
         cancelAutoplay()
         waveJob?.cancel()
         val label = listOf(seed.artist.trim(), seed.title.trim())
@@ -752,16 +775,17 @@ class PlaybackService : MediaSessionService() {
             .joinToString(" — ")
             .ifEmpty { seed.title }
         waveJob = serviceScope.launch {
-            val resolvedSeed = if (seed.source == Source.LOCAL) {
-                Sources.findTwinInService(seed, Source.YANDEX)
-                    ?: Sources.findTwinInService(seed, Source.VK)
-            } else seed
+            publishSessionExtras(overrideWaveLoading = true, overrideWaveError = "")
+            // Only the station uses the matching ID. Keep the actual seed and its position.
+            val resolvedSeed = choice.resolve(seed, Sources::findTwinInService)
+            if (!isActive) return@launch
             if (resolvedSeed == null) {
-                publishSessionExtras(
-                    overrideWaveLoading = false,
-                    overrideWaveError = "Для локального файла не найден двойник в Яндексе или VK",
-                    overrideWaveSeedLabel = ""
-                )
+                val targets = choice.targets(seed.source).joinToString(" / ") {
+                    if (it == Source.YANDEX) appText(R.string.stats_ya) else "VK"
+                }
+                val msg = appText(R.string.wave_no_match, targets)
+                publishSessionExtras(overrideWaveLoading = false, overrideWaveError = msg)
+                android.widget.Toast.makeText(this@PlaybackService, msg, android.widget.Toast.LENGTH_SHORT).show()
                 return@launch
             }
             val mode = if (resolvedSeed.source == Source.YANDEX) WaveMode.YANDEX else WaveMode.VK
@@ -773,6 +797,7 @@ class PlaybackService : MediaSessionService() {
             )
             try {
                 val followUp = waveEngine.startTrackWave(resolvedSeed)
+                if (!isActive) return@launch
                 val seedItem = seed.streamSource().asMediaItem()
                 val followUpItems = followUp.map { it.streamSource().asMediaItem() }
                 val currentId = player.currentMediaItem?.mediaId
@@ -910,7 +935,7 @@ class PlaybackService : MediaSessionService() {
                 } else seedTrack
                 if (!isActive || autoplayTail(player) != tail) return@launch
                 if (resolvedSeed == null || !Sources.source(resolvedSeed.source).isConnected()) {
-                    publishSessionExtras(overrideWaveError = "Для автоплея нужен доступный музыкальный сервис")
+                    publishSessionExtras(overrideWaveError = appText(R.string.msg_autoplay_needs_a_connected_music_service))
                     return@launch
                 }
                 val followUp = waveEngine.startTrackWave(resolvedSeed)
@@ -936,7 +961,7 @@ class PlaybackService : MediaSessionService() {
                 if (isActive) {
                     waveEngine.stop()
                     DiagnosticsLog.record("AUTOPLAY", "Failed: ${e.javaClass.simpleName}")
-                    publishSessionExtras(overrideWaveError = "Не удалось подобрать похожие треки")
+                    publishSessionExtras(overrideWaveError = appText(R.string.msg_couldn_t_find_similar_tracks))
                 }
             } finally {
                 if (autoplayJob === coroutineContext[Job]) autoplayJob = null
@@ -951,7 +976,7 @@ class PlaybackService : MediaSessionService() {
             publishSessionExtras(overrideWaveLoading = true)
             try {
                 val more = waveEngine.fetchMore()
-                if (more.isNotEmpty() && waveEngine.status.active) {
+                if (isActive && more.isNotEmpty() && waveEngine.status.active) {
                     player.addMediaItems(more.map { it.streamSource().asMediaItem() })
                     schedulePrefetch(player)
                 }
@@ -975,7 +1000,7 @@ class PlaybackService : MediaSessionService() {
             publishSessionExtras(overrideWaveLoading = true)
             try {
                 val fresh = waveEngine.fetchMore()
-                if (fresh.isNotEmpty() && waveEngine.status.active) {
+                if (isActive && fresh.isNotEmpty() && waveEngine.status.active) {
                     val cur = player.currentMediaItemIndex
                     val count = player.mediaItemCount
                     if (cur >= 0 && cur + 1 < count) {
@@ -1069,6 +1094,7 @@ private fun snapshotItems(
                 title = item.mediaMetadata.title?.toString().orEmpty(),
                 artist = item.mediaMetadata.artist?.toString().orEmpty(),
                 durationMs = durationMs,
+                occurrence = item.queueOccurrence,
                 coverUrl = coverUrl
             )
         )

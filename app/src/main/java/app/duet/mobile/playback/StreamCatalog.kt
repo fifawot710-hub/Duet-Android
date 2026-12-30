@@ -1,5 +1,8 @@
 package app.duet.mobile.playback
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import app.duet.mobile.queue.AudioFormat
 import app.duet.mobile.queue.QueueSource
@@ -103,9 +106,9 @@ internal fun streamFormat(url: String): AudioFormat {
 
 // Public audio examples from the AndroidX Media demo. Not substitutes for user tracks.
 object NetworkDemo {
-    val items = listOf(
-        QueueSource("sample/google", "Сетевой MP3", "Пример Google", AudioFormat.MP3),
-        QueueSource("sample/apple", "Поток HLS", "Тестовый сигнал Apple", AudioFormat.HLS)
+    val items get() = listOf(
+        QueueSource("sample/google", appText(R.string.msg_online_mp3), appText(R.string.msg_google_sample), AudioFormat.MP3),
+        QueueSource("sample/apple", appText(R.string.msg_hls_stream), appText(R.string.msg_apple_test_signal), AudioFormat.HLS)
     )
     fun url(key: String) = when (key) {
         "sample/google" -> "https://storage.googleapis.com/exoplayer-test-media-0/play.mp3"

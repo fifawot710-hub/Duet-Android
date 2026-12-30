@@ -1,5 +1,9 @@
 package app.duet.mobile.settings
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+import app.duet.mobile.AppStrings
+
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -15,6 +19,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import app.duet.mobile.core.CoverCache
 import app.duet.mobile.core.DuplicatePriority
+import app.duet.mobile.playback.TrackWaveSource
 import app.duet.mobile.core.LibrarySort
 import app.duet.mobile.sources.Sources
 import app.duet.mobile.sources.yandex.UncensorCatalog
@@ -31,9 +36,12 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-internal enum class NotificationTapAction(val label: String, val description: String) {
-    FULL_PLAYER("Большой плеер", "Сразу открывать экран текущего трека"),
-    OPEN_APP("Приложение", "Возвращаться на последнюю открытую вкладку");
+internal enum class NotificationTapAction(private val labelId: Int, private val descriptionId: Int) {
+    FULL_PLAYER(R.string.msg_full_player, R.string.msg_open_the_current_track_directly),
+    OPEN_APP(R.string.msg_app, R.string.msg_return_to_the_last_open_tab);
+
+    val label: String get() = appText(labelId)
+    val description: String get() = appText(descriptionId)
 
     companion object {
         fun fromName(raw: String?): NotificationTapAction =
@@ -41,11 +49,13 @@ internal enum class NotificationTapAction(val label: String, val description: St
     }
 }
 
-internal enum class StartTab(val index: Int, val label: String) {
-    FAVORITES(1, "Избранное"),
-    WAVE(0, "Волна"),
-    SEARCH(2, "Поиск"),
-    SETTINGS(3, "Настройки"), PLAYLISTS(4, "Плейлисты"), HISTORY(5, "История"), DOWNLOADS(6, "Загрузки");
+internal enum class StartTab(val index: Int, private val labelId: Int) {
+    FAVORITES(1, R.string.msg_favorites_524),
+    WAVE(0, R.string.msg_wave),
+    SEARCH(2, R.string.msg_search),
+    SETTINGS(3, R.string.msg_settings_526), PLAYLISTS(4, R.string.msg_playlists), HISTORY(5, R.string.msg_history), DOWNLOADS(6, R.string.msg_downloads);
+
+    val label: String get() = appText(labelId)
 
     companion object {
         fun fromName(raw: String?): StartTab =
@@ -53,10 +63,13 @@ internal enum class StartTab(val index: Int, val label: String) {
     }
 }
 
-internal enum class AutoSyncPolicy(val intervalMs: Long?, val label: String, val hint: String) {
-    EVERY_15_MIN(15 * 60 * 1000L, "15 мин", "Тихо проверять изменения раз в 15 минут"),
-    EVERY_HOUR(60 * 60 * 1000L, "1 час", "Тихо проверять изменения раз в час"),
-    MANUAL_ONLY(null, "Вручную", "Обновлять только свайпом вниз или кнопкой");
+internal enum class AutoSyncPolicy(val intervalMs: Long?, private val labelId: Int, private val hintId: Int) {
+    EVERY_15_MIN(15 * 60 * 1000L, R.string.msg_15_min, R.string.msg_check_for_changes_every_15_minutes),
+    EVERY_HOUR(60 * 60 * 1000L, R.string.msg_1_hour, R.string.msg_check_for_changes_every_hour_in),
+    MANUAL_ONLY(null, R.string.msg_manually, R.string.msg_refresh_only_by_swiping_down_or);
+
+    val label: String get() = appText(labelId)
+    val hint: String get() = appText(hintId)
 
     companion object {
         fun fromName(raw: String?): AutoSyncPolicy =
@@ -64,10 +77,14 @@ internal enum class AutoSyncPolicy(val intervalMs: Long?, val label: String, val
     }
 }
 
-internal enum class AudioQuality(val targetKbps: Int, val label: String, val shortLabel: String, val hint: String) {
-    ECONOMY(128, "Экономия (до 128 кбит/с)", "Экономия", "Минимум трафика и веса файлов при загрузке"),
-    STANDARD(192, "Базовый (192 кбит/с)", "192 кбит/с", "Сбалансированное качество и трафик — по умолчанию"),
-    HIGH(320, "Высокий (320 кбит/с)", "320 кбит/с", "Максимальный доступный битрейт MP3 Яндекса");
+internal enum class AudioQuality(val targetKbps: Int, private val labelId: Int, private val shortLabelId: Int, private val hintId: Int) {
+    ECONOMY(128, R.string.msg_data_saver_up_to_128_kbps, R.string.msg_data_saver, R.string.msg_minimize_data_usage_and_download_size),
+    STANDARD(192, R.string.msg_standard_192_kbps, R.string.msg_192_kbps, R.string.msg_balanced_quality_and_data_usage_default),
+    HIGH(320, R.string.msg_high_320_kbps, R.string.msg_320_kbps, R.string.msg_highest_mp3_bitrate_available_on_yandex);
+
+    val label: String get() = appText(labelId)
+    val shortLabel: String get() = appText(shortLabelId)
+    val hint: String get() = appText(hintId)
 
     companion object {
         fun fromName(raw: String?): AudioQuality =
@@ -75,10 +92,12 @@ internal enum class AudioQuality(val targetKbps: Int, val label: String, val sho
     }
 }
 
-internal enum class LoudnessTarget(val lufs: Float, val label: String) {
-    QUIET(-16f, "Тише (-16)"),
-    STANDARD(-14f, "Стандарт (-14)"),
-    LOUD(-11f, "Громче (-11)");
+internal enum class LoudnessTarget(val lufs: Float, private val labelId: Int) {
+    QUIET(-16f, R.string.msg_quieter_16),
+    STANDARD(-14f, R.string.msg_standard_14),
+    LOUD(-11f, R.string.msg_louder_11);
+
+    val label: String get() = appText(labelId)
 
     companion object {
         fun fromName(raw: String?): LoudnessTarget =
@@ -86,11 +105,14 @@ internal enum class LoudnessTarget(val lufs: Float, val label: String) {
     }
 }
 
-internal enum class LyricsAutoScroll(val delayMs: Long?, val label: String, val hint: String) {
-    OFF(null, "Выкл", "Текст не прокручивается сам — активная строка подсвечивается, вернуться можно кнопкой"),
-    SEC_5(5_000L, "5 с", "Быстрый возврат к текущей строке через 5 секунд после прокрутки"),
-    SEC_10(10_000L, "10 с", "Возврат к текущей строке через 10 секунд после прокрутки — по умолчанию"),
-    SEC_30(30_000L, "30 с", "Спокойно читайте текст вперёд — возврат к текущей строке через 30 секунд");
+internal enum class LyricsAutoScroll(val delayMs: Long?, private val labelId: Int, private val hintId: Int) {
+    OFF(null, R.string.msg_off, R.string.msg_auto_scroll_off_the_current_line),
+    SEC_5(5_000L, R.string.msg_5_s, R.string.msg_return_to_the_current_line_5),
+    SEC_10(10_000L, R.string.msg_10_s, R.string.msg_return_to_the_current_line_10),
+    SEC_30(30_000L, R.string.msg_30_s, R.string.msg_read_ahead_for_30_seconds_before);
+
+    val label: String get() = appText(labelId)
+    val hint: String get() = appText(hintId)
 
     companion object {
         fun fromName(raw: String?): LyricsAutoScroll =
@@ -98,14 +120,16 @@ internal enum class LyricsAutoScroll(val delayMs: Long?, val label: String, val 
     }
 }
 
-internal enum class EqPreset(val label: String, val bandsDb: List<Float>) {
-    FLAT("Ровный", listOf(0f, 0f, 0f, 0f, 0f)),
-    BASS("Бас", listOf(5.5f, 3.0f, 0f, 0.5f, 1.5f)),
-    ROCK("Рок", listOf(4.0f, 1.5f, -1.0f, 2.5f, 4.0f)),
-    POP("Поп", listOf(-1.0f, 2.0f, 4.0f, 2.0f, -1.0f)),
-    VOCAL("Вокал", listOf(-2.0f, 0f, 3.5f, 4.0f, 1.0f)),
-    ELECTRONIC("Электроника", listOf(5.0f, 2.0f, -1.5f, 2.0f, 4.5f)),
-    CUSTOM("Свой", listOf(0f, 0f, 0f, 0f, 0f));
+internal enum class EqPreset(private val labelId: Int, val bandsDb: List<Float>) {
+    FLAT(R.string.msg_flat, listOf(0f, 0f, 0f, 0f, 0f)),
+    BASS(R.string.msg_bass, listOf(5.5f, 3.0f, 0f, 0.5f, 1.5f)),
+    ROCK(R.string.msg_rock, listOf(4.0f, 1.5f, -1.0f, 2.5f, 4.0f)),
+    POP(R.string.msg_pop, listOf(-1.0f, 2.0f, 4.0f, 2.0f, -1.0f)),
+    VOCAL(R.string.msg_vocals, listOf(-2.0f, 0f, 3.5f, 4.0f, 1.0f)),
+    ELECTRONIC(R.string.msg_electronic, listOf(5.0f, 2.0f, -1.5f, 2.0f, 4.5f)),
+    CUSTOM(R.string.msg_custom, listOf(0f, 0f, 0f, 0f, 0f));
+
+    val label: String get() = appText(labelId)
 
     companion object {
         fun fromName(raw: String?): EqPreset =
@@ -125,10 +149,10 @@ internal fun effectiveOfflineMode(
 ): Boolean = manualOffline || (autoOfflineOnNoNetwork && !isOnline)
 
 internal fun coverCacheLimitHint(limitMb: Int): String = when (limitMb) {
-    30 -> "Примерно до 1 000 обложек · старые удаляются сами"
-    60 -> "Примерно до 2 000 обложек · старые удаляются сами"
-    100 -> "Примерно до 3 300 обложек · хватит на большую коллекцию"
-    else -> "Старые обложки удаляются автоматически при заполнении"
+    30 -> appText(R.string.msg_about_1_000_covers_older_ones)
+    60 -> appText(R.string.msg_about_2_000_covers_older_ones)
+    100 -> appText(R.string.msg_about_3_300_covers_enough_for)
+    else -> appText(R.string.msg_older_covers_are_removed_automatically_when)
 }
 
 internal data class AppSettings(
@@ -168,6 +192,7 @@ internal data class AppSettings(
     val autoRescueUnavailable: Boolean = false,
     val hideDuplicates: Boolean = false,
     val duplicatePriority: DuplicatePriority = DuplicatePriority.YANDEX_FIRST,
+    val trackWaveSource: TrackWaveSource = TrackWaveSource.SAME,
     val autoplaySimilar: Boolean = false,
     val lyricsAutoScroll: LyricsAutoScroll = LyricsAutoScroll.SEC_10,
     val lyricsKeepScreenOn: Boolean = true,
@@ -179,7 +204,7 @@ internal data class AppSettings(
     val minLocalDurationSec: Int = 15
 )
 
-private val RU_LOCALE: Locale = Locale.forLanguageTag("ru")
+
 
 internal fun validateHttpsJsonUrl(raw: String): String? {
     val clean = raw.trim()
@@ -197,10 +222,10 @@ internal fun validateHttpsJsonUrl(raw: String): String? {
 internal fun formatBytes(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
     return when {
-        safe < 1024L -> "$safe Б"
-        safe < 1024L * 1024L -> "${safe / 1024L} КБ"
-        safe < 1024L * 1024L * 1024L -> String.format(RU_LOCALE, "%.1f МБ", safe / (1024.0 * 1024.0))
-        else -> String.format(RU_LOCALE, "%.2f ГБ", safe / (1024.0 * 1024.0 * 1024.0))
+        safe < 1024L -> appText(R.string.msg_bytes, safe)
+        safe < 1024L * 1024L -> appText(R.string.msg_kilobytes, safe / 1024L)
+        safe < 1024L * 1024L * 1024L -> String.format(AppStrings.locale, appText(R.string.msg_megabytes), safe / (1024.0 * 1024.0))
+        else -> String.format(AppStrings.locale, appText(R.string.msg_gigabytes), safe / (1024.0 * 1024.0 * 1024.0))
     }
 }
 
@@ -208,9 +233,9 @@ internal fun formatDb(db: Float): String {
     val rounded = kotlin.math.round(db * 2f) / 2f
     val sign = if (rounded > 0f) "+" else ""
     return if (rounded == rounded.toInt().toFloat()) {
-        "$sign${rounded.toInt()} дБ"
+        appText(R.string.msg_db, sign, rounded.toInt())
     } else {
-        "$sign${String.format(RU_LOCALE, "%.1f", rounded)} дБ"
+        appText(R.string.msg_db, sign, String.format(AppStrings.locale, "%.1f", rounded))
     }
 }
 
@@ -292,6 +317,7 @@ internal object AppSettingsStore {
     private val KEY_AUTO_RESCUE_UNAVAILABLE = booleanPreferencesKey("auto_rescue_unavailable")
     private val KEY_HIDE_DUPLICATES = booleanPreferencesKey("hide_duplicates")
     private val KEY_DUPLICATE_PRIORITY = stringPreferencesKey("duplicate_priority")
+    private val KEY_TRACK_WAVE_SOURCE = stringPreferencesKey("track_wave_source")
     private val KEY_AUTOPLAY_SIMILAR = booleanPreferencesKey("autoplay_similar")
     private val KEY_LYRICS_AUTO_SCROLL = stringPreferencesKey("lyrics_auto_scroll")
     private val KEY_LYRICS_KEEP_SCREEN_ON = booleanPreferencesKey("lyrics_keep_screen_on")
@@ -304,7 +330,11 @@ internal object AppSettingsStore {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var dataStore: DataStore<Preferences>? = null
-    private val writes = Channel<(androidx.datastore.preferences.core.MutablePreferences) -> Unit>(Channel.UNLIMITED)
+    private class PendingChange(
+        val block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit,
+        val onSaved: (() -> Unit)?
+    )
+    private val writes = Channel<PendingChange>(Channel.UNLIMITED)
     private val errors = Channel<String>(Channel.CONFLATED)
     val storageErrors = errors.receiveAsFlow()
     private var appContext: Context? = null
@@ -323,6 +353,7 @@ internal object AppSettingsStore {
         if (dataStore != null) return
         val app = context.applicationContext
         appContext = app
+        AppStrings.init(app)
         val ds = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
             scope = scope,
@@ -332,19 +363,21 @@ internal object AppSettingsStore {
         scope.launch {
             for (change in writes) {
                 try {
-                    ds.edit { change(it) }
+                    ds.edit { change.block(it) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    errors.trySend("Не удалось сохранить настройку. Проверьте свободное место и повторите.")
+                    errors.trySend(appText(R.string.msg_couldn_t_save_setting_check_free))
+                    continue
                 }
+                change.onSaved?.let { saved -> scope.launch(Dispatchers.Main) { saved() } }
             }
         }
         scope.launch {
             ds.data
                 .retryWhen { cause, attempt ->
                     if (cause is kotlinx.coroutines.CancellationException) throw cause
-                    if (attempt == 0L) errors.trySend("Не удалось прочитать настройки. Повторяем попытку.")
+                    if (attempt == 0L) errors.trySend(appText(R.string.msg_couldn_t_read_settings_retrying))
                     kotlinx.coroutines.delay(1000L * (attempt + 1).coerceAtMost(15))
                     true
                 }
@@ -355,6 +388,7 @@ internal object AppSettingsStore {
                     } else {
                         eqPreset.bandsDb
                     }
+                    AppStrings.update(AppearancePrefs.language(prefs))
                     _interface.value = InterfaceSettings(
                         design = ThemeHistory.read(prefs),
                         themes = ThemeShelf.read(prefs),
@@ -405,6 +439,7 @@ internal object AppSettingsStore {
                         autoRescueUnavailable = prefs[KEY_AUTO_RESCUE_UNAVAILABLE] ?: false,
                         hideDuplicates = prefs[KEY_HIDE_DUPLICATES] ?: false,
                         duplicatePriority = DuplicatePriority.fromName(prefs[KEY_DUPLICATE_PRIORITY]),
+                        trackWaveSource = TrackWaveSource.read(prefs[KEY_TRACK_WAVE_SOURCE]),
                         autoplaySimilar = prefs[KEY_AUTOPLAY_SIMILAR] ?: false,
                         lyricsAutoScroll = LyricsAutoScroll.fromName(prefs[KEY_LYRICS_AUTO_SCROLL]),
                         lyricsKeepScreenOn = prefs[KEY_LYRICS_KEEP_SCREEN_ON] ?: true,
@@ -433,9 +468,9 @@ internal object AppSettingsStore {
     fun setKeepScreenOnInPlayer(enabled: Boolean) = update { it[KEY_KEEP_SCREEN_ON] = enabled }
     fun setUncensorEnabled(enabled: Boolean) = update { it[KEY_UNCENSOR_ENABLED] = enabled }
 
-    fun setUncensorUrl(rawUrl: String): Boolean {
+    fun setUncensorUrl(rawUrl: String, onSaved: (() -> Unit)? = null): Boolean {
         val valid = validateHttpsJsonUrl(rawUrl) ?: return false
-        update { it[KEY_UNCENSOR_URL] = valid }
+        update(onSaved) { it[KEY_UNCENSOR_URL] = valid }
         return true
     }
 
@@ -447,9 +482,9 @@ internal object AppSettingsStore {
     }
 
     fun saveRecentSearches(queries: List<String>) = update { it[KEY_RECENT_SEARCHES] = encodeRecentSearches(queries) }
-    fun clearRecentSearches() = update { it.remove(KEY_RECENT_SEARCHES) }
+    fun clearRecentSearches(onSaved: (() -> Unit)? = null) = update(onSaved) { it.remove(KEY_RECENT_SEARCHES) }
     fun markNotificationPermissionAsked() = update { it[KEY_NOTIF_PERM_ASKED] = true }
-    fun setDiagnosticsUnlocked(unlocked: Boolean) = update { it[KEY_DIAGNOSTICS_UNLOCKED] = unlocked }
+    fun setDiagnosticsUnlocked(unlocked: Boolean, onSaved: (() -> Unit)? = null) = update(onSaved) { it[KEY_DIAGNOSTICS_UNLOCKED] = unlocked }
     fun setHistoryEnabled(enabled: Boolean) = update { it[KEY_HISTORY_ENABLED] = enabled }
     fun setAutoCheckUpdates(enabled: Boolean) = update { it[KEY_AUTO_CHECK_UPDATES] = enabled }
     fun setLastUpdateCheckMs(ms: Long) = update { it[KEY_LAST_UPDATE_CHECK_MS] = ms.coerceAtLeast(0L) }
@@ -503,6 +538,7 @@ internal object AppSettingsStore {
     fun setAutoRescueUnavailable(enabled: Boolean) = update { it[KEY_AUTO_RESCUE_UNAVAILABLE] = enabled }
     fun setHideDuplicates(enabled: Boolean) = update { it[KEY_HIDE_DUPLICATES] = enabled }
     fun setDuplicatePriority(priority: DuplicatePriority) = update { it[KEY_DUPLICATE_PRIORITY] = priority.name }
+    fun setTrackWaveSource(choice: TrackWaveSource) = update { it[KEY_TRACK_WAVE_SOURCE] = choice.name }
     fun setAutoplaySimilar(enabled: Boolean) = update { it[KEY_AUTOPLAY_SIMILAR] = enabled }
     fun setLyricsAutoScroll(mode: LyricsAutoScroll) = update { it[KEY_LYRICS_AUTO_SCROLL] = mode.name }
     fun setLyricsKeepScreenOn(enabled: Boolean) = update { it[KEY_LYRICS_KEEP_SCREEN_ON] = enabled }
@@ -516,7 +552,10 @@ internal object AppSettingsStore {
         update { it[KEY_MIN_LOCAL_DURATION_SEC] = normalized }
     }
 
-    fun resetAppSection() = update { prefs ->
+    fun resetAppSection(onSaved: (() -> Unit)? = null) = update(onSaved, ::resetAppPreferences)
+
+    // Reset preferences, never user data, privacy choices or update decisions.
+    internal fun resetAppPreferences(prefs: androidx.datastore.preferences.core.MutablePreferences) {
         prefs.remove(KEY_NOTIFICATION_TAP)
         prefs.remove(KEY_START_TAB)
         prefs.remove(KEY_KEEP_SCREEN_ON)
@@ -524,17 +563,13 @@ internal object AppSettingsStore {
         prefs.remove(KEY_UNCENSOR_URL)
         prefs.remove(KEY_AUTO_SYNC)
         prefs.remove(KEY_COVER_LIMIT_MB)
-        prefs.remove(KEY_RECENT_SEARCHES)
-        prefs.remove(KEY_HISTORY_ENABLED)
-        prefs.remove(KEY_AUTO_CHECK_UPDATES)
-        prefs.remove(KEY_DISMISSED_UPDATE_TAG)
         prefs.remove(KEY_SWIPE_LIST_RIGHT)
         prefs.remove(KEY_SWIPE_LIST_LEFT)
         prefs.remove(KEY_SWIPE_COVER_NEXT)
         prefs.remove(KEY_SWIPE_COVER_PREV)
     }
 
-    fun resetPlaybackSection() = update { prefs ->
+    fun resetPlaybackSection(onSaved: (() -> Unit)? = null) = update(onSaved) { prefs ->
         prefs.remove(KEY_AUDIO_QUALITY)
         prefs.remove(KEY_NORMALIZE_VOLUME)
         prefs.remove(KEY_LOUDNESS_TARGET)
@@ -549,6 +584,7 @@ internal object AppSettingsStore {
         prefs.remove(KEY_AUTO_RESCUE_UNAVAILABLE)
         prefs.remove(KEY_HIDE_DUPLICATES)
         prefs.remove(KEY_DUPLICATE_PRIORITY)
+        prefs.remove(KEY_TRACK_WAVE_SOURCE)
         prefs.remove(KEY_AUTOPLAY_SIMILAR)
         prefs.remove(KEY_LYRICS_AUTO_SCROLL)
         prefs.remove(KEY_LYRICS_KEEP_SCREEN_ON)
@@ -628,9 +664,9 @@ internal object AppSettingsStore {
     fun setLanguage(value: AppLanguage) = update { AppearancePrefs.setLanguage(it, value) }
     fun setAppearance(value: Appearance) = update { AppearancePrefs.write(it, value) }
 
-    private fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        if (dataStore == null || writes.trySend(block).isFailure) {
-            errors.trySend("Настройки пока недоступны. Повторите попытку.")
+    private fun update(onSaved: (() -> Unit)? = null, block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        if (dataStore == null || writes.trySend(PendingChange(block, onSaved)).isFailure) {
+            errors.trySend(appText(R.string.msg_settings_unavailable_try_again))
         }
     }
 }

@@ -1,5 +1,8 @@
 package app.duet.mobile.local
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.content.Context
 import app.duet.mobile.core.readBounded
 import android.content.Intent
@@ -84,7 +87,7 @@ internal object LocalAudioManager {
         val d = dao ?: return
         val uriString = treeUri.toString()
         if (isDuetDownloadsPath(uriString)) {
-            onResult("Папка Music/Duet используется для загрузок Дуэта и подключается автоматически")
+            onResult(appText(R.string.msg_music_duet_is_reserved_for_downloads))
             return
         }
         try {
@@ -93,7 +96,7 @@ internal object LocalAudioManager {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (_: Exception) {
-            onResult("Не удалось сохранить доступ к папке. Выберите её ещё раз.")
+            onResult(appText(R.string.msg_couldn_t_save_folder_access_select))
             return
         }
         val name = extractDisplayFolderName(uriString)
@@ -105,8 +108,8 @@ internal object LocalAudioManager {
                 scanFolderInternal(uriString)
             }.getOrNull()
             withContext(Dispatchers.Main) {
-                onResult(if (found == null) "Не удалось прочитать папку. Повторите сканирование."
-                    else "Папка «$name» добавлена ($found треков)")
+                onResult(if (found == null) appText(R.string.msg_couldn_t_read_folder_try_scanning)
+                    else appText(R.string.msg_added_tracks, name, found))
             }
         }
     }
@@ -118,19 +121,19 @@ internal object LocalAudioManager {
         }
     }
 
-    fun removeFolder(treeUri: String) {
+    fun removeFolder(treeUri: String, onDone: (Boolean) -> Unit) {
         val ctx = appContext
-        val d = dao ?: return
-        if (ctx != null) {
-            runCatching {
-                ctx.contentResolver.releasePersistableUriPermission(
-                    treeUri.toUri(),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-        }
+        val d = dao
         scope.launch {
-            runCatching { d.deleteFolder(treeUri) }
+            val ok = runCatching { d?.deleteFolder(treeUri) == 1 }.getOrDefault(false)
+            if (ok && ctx != null) {
+                runCatching {
+                    ctx.contentResolver.releasePersistableUriPermission(
+                        treeUri.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            withContext(Dispatchers.Main) { onDone(ok) }
         }
     }
 
@@ -153,6 +156,14 @@ internal object LocalAudioManager {
     fun tracksForMode(offlineActive: Boolean): List<Track> {
         val snap = _state.value
         return filterLocalTracksForMode(snap.tracks, snap.folders, offlineActive).map { it.toTrack() }
+    }
+
+    /** The index can be stale if a file was deleted outside Duet. IO thread only. */
+    fun canOpen(trackId: String): Boolean {
+        val uri = resolveLocalUriBlocking(trackId) ?: return false
+        return try {
+            appContext?.contentResolver?.openAssetFileDescriptor(uri.toUri(), "r")?.use { true } ?: false
+        } catch (_: Exception) { false }
     }
 
     fun resolveLocalUriBlocking(trackId: String): String? {

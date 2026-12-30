@@ -1,5 +1,8 @@
 package app.duet.mobile.diagnostics
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import android.os.Build
 import app.duet.mobile.BuildConfig
 import app.duet.mobile.core.Source
@@ -24,7 +27,7 @@ internal data class AudioDiagnostics(
     val isSample: Boolean = false,
     val audioSessionId: Int = 0,
     val offloadEnabled: Boolean = true,
-    val effectEngine: String = "Выкл",
+    val effectEngine: String = appText(R.string.msg_off),
     val eqActive: Boolean = false,
     val normalizeActive: Boolean = false,
     val r128Lufs: Float? = null,
@@ -85,35 +88,35 @@ internal fun formatEventTime(timestampMs: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(timestampMs))
 
 internal fun buildBugReportText(snapshot: BugReportSnapshot): String = buildString {
-    appendLine("=== Дуэт Android · Диагностический отчёт ===")
-    appendLine("Версия: ${snapshot.appVersion} (code=${snapshot.versionCode}, ${snapshot.buildType})")
-    appendLine("Устройство: ${snapshot.deviceLabel} · Android ${snapshot.androidVersion}")
-    appendLine("Сервисы: Яндекс=${if (snapshot.yandexConnected) "да" else "нет"}, VK=${if (snapshot.vkConnected) "да" else "нет"} · Оффлайн=${if (snapshot.offlineMode) "вкл" else "выкл"}")
+    appendLine(appText(R.string.msg_duet_android_diagnostic_report))
+    appendLine(appText(R.string.msg_version_code, snapshot.appVersion, snapshot.versionCode, snapshot.buildType))
+    appendLine(appText(R.string.msg_device_android, snapshot.deviceLabel, snapshot.androidVersion))
+    appendLine(appText(R.string.msg_services_yandex_vk_offline, if (snapshot.yandexConnected) appText(R.string.msg_yes) else appText(R.string.msg_no), if (snapshot.vkConnected) appText(R.string.msg_yes) else appText(R.string.msg_no), if (snapshot.offlineMode) appText(R.string.msg_on_824) else appText(R.string.msg_off_825)))
     appendLine()
-    appendLine("[Звук]")
+    appendLine(appText(R.string.msg_audio))
     val sourceLabel = when {
-        snapshot.audio.isSample -> "Проба звука"
+        snapshot.audio.isSample -> appText(R.string.msg_sound_test)
         snapshot.audio.activeSource != null -> snapshot.audio.activeSource.label
-        else -> "нет"
+        else -> appText(R.string.msg_no)
     }
-    appendLine("Источник: $sourceLabel · AudioSession=${snapshot.audio.audioSessionId}")
-    appendLine("Audio Offload: ${if (snapshot.audio.offloadEnabled) "ON" else "OFF"} · Эффекты: ${snapshot.audio.effectEngine}")
-    appendLine("Эквалайзер: ${if (snapshot.audio.eqActive) "вкл" else "выкл"} · Выравнивание: ${if (snapshot.audio.normalizeActive) "вкл" else "выкл"}")
+    appendLine(appText(R.string.msg_source_audiosession, sourceLabel, snapshot.audio.audioSessionId))
+    appendLine(appText(R.string.msg_audio_offload_effects, if (snapshot.audio.offloadEnabled) "ON" else "OFF", snapshot.audio.effectEngine))
+    appendLine(appText(R.string.msg_equalizer_normalization, if (snapshot.audio.eqActive) appText(R.string.msg_on_824) else appText(R.string.msg_off_825), if (snapshot.audio.normalizeActive) appText(R.string.msg_on_824) else appText(R.string.msg_off_825)))
     val r128Line = if (snapshot.audio.r128Lufs != null && snapshot.audio.r128TruePeak != null) {
         String.format(Locale.US, "i=%.1f LUFS, tp=%.1f dBTP", snapshot.audio.r128Lufs, snapshot.audio.r128TruePeak)
-    } else "нет замера"
-    appendLine("r128: $r128Line · Поправка: ${formatDb(snapshot.audio.appliedGainDb)} (boost=${formatDb(snapshot.audio.boostDb)}, vol=${String.format(Locale.US, "%.2f", snapshot.audio.playerVolume)})")
-    appendLine("Скорость: ${formatSpeed(snapshot.audio.speed)} · Пропуск тишины: ${if (snapshot.audio.skipSilence) "вкл" else "выкл"} · Переход: ${snapshot.audio.softTransitionSec} с")
+    } else appText(R.string.msg_not_measured_608)
+    appendLine(appText(R.string.msg_r128_offset_boost_vol, r128Line, formatDb(snapshot.audio.appliedGainDb), formatDb(snapshot.audio.boostDb), String.format(Locale.US, "%.2f", snapshot.audio.playerVolume)))
+    appendLine(appText(R.string.msg_speed_skip_silence_fade_s, formatSpeed(snapshot.audio.speed), if (snapshot.audio.skipSilence) appText(R.string.msg_on_824) else appText(R.string.msg_off_825), snapshot.audio.softTransitionSec))
     appendLine()
-    appendLine("[Хранилища]")
-    appendLine("Избранное (Room): ${snapshot.libraryTrackCount} · Очередь: ${snapshot.queueTrackCount}")
-    appendLine("Кэш r128: ${snapshot.r128CacheCount} · Расцензуривание: ${if (snapshot.uncensorEnabled) "вкл" else "выкл"} (${snapshot.uncensorCount})")
-    appendLine("Кэш обложек: ${formatBytes(snapshot.coverCacheBytes)} / ${snapshot.coverLimitMb} МБ · Скрыто VK: ${snapshot.vkDislikedCount}")
-    appendLine("Оффлайн: скачано ${snapshot.downloadedCount} · локальных файлов ${snapshot.localTrackCount} · своих плейлистов ${snapshot.duetPlaylistCount}")
+    appendLine(appText(R.string.msg_storage))
+    appendLine(appText(R.string.msg_favorites_room_queue, snapshot.libraryTrackCount, snapshot.queueTrackCount))
+    appendLine(appText(R.string.msg_r128_cache_uncensored_tracks, snapshot.r128CacheCount, if (snapshot.uncensorEnabled) appText(R.string.msg_on_824) else appText(R.string.msg_off_825), snapshot.uncensorCount))
+    appendLine(appText(R.string.msg_artwork_cache_mb_hidden_on_vk, formatBytes(snapshot.coverCacheBytes), snapshot.coverLimitMb, snapshot.vkDislikedCount))
+    appendLine(appText(R.string.msg_offline_downloaded_local_files_playlists, snapshot.downloadedCount, snapshot.localTrackCount, snapshot.duetPlaylistCount))
     appendLine()
-    appendLine("[Последние события (${snapshot.events.size})]")
+    appendLine(appText(R.string.msg_recent_events, snapshot.events.size))
     if (snapshot.events.isEmpty()) {
-        appendLine("Событий нет")
+        appendLine(appText(R.string.msg_no_events))
     } else {
         snapshot.events.takeLast(30).forEach { ev ->
             appendLine("${formatEventTime(ev.timestampMs)} [${ev.tag}] ${ev.message}")

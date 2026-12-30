@@ -71,7 +71,8 @@ internal data class QueueItemRow(
     val title: String,
     val artist: String,
     val durationMs: Long,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val occurrence: Long? = null
 )
 
 @Entity(
@@ -90,7 +91,8 @@ internal data class QueueOriginalItemRow(
     val title: String,
     val artist: String,
     val durationMs: Long,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val occurrence: Long? = null
 )
 
 @Entity(
@@ -281,7 +283,7 @@ internal abstract class QueueDao : QueueStore {
         for (i in rows.indices) {
             val row = rows[i]
             if (row.position != i || itemService(row.mediaKey) == null) return null
-            restored.add(PersistedQueueItem(row.mediaKey, row.title, row.artist, row.durationMs.coerceAtLeast(0L), row.coverUrl))
+            restored.add(PersistedQueueItem(row.mediaKey, row.title, row.artist, row.durationMs.coerceAtLeast(0L), row.coverUrl, row.occurrence))
         }
         val rawOriginal = originalItems()
         val original = if (header.shuffleEnabled && rawOriginal.isNotEmpty()) {
@@ -289,13 +291,26 @@ internal abstract class QueueDao : QueueStore {
             for (i in rawOriginal.indices) {
                 val row = rawOriginal[i]
                 if (row.position != i || itemService(row.mediaKey) == null) break
-                out.add(PersistedQueueItem(row.mediaKey, row.title, row.artist, row.durationMs.coerceAtLeast(0L), row.coverUrl))
+                out.add(PersistedQueueItem(row.mediaKey, row.title, row.artist, row.durationMs.coerceAtLeast(0L), row.coverUrl, row.occurrence))
             }
             if (out.size == rawOriginal.size) out else emptyList()
         } else emptyList()
 
+        // Old snapshots have no occurrence IDs. Pair by ordinal once: the exact
+        // shuffle permutation of identical entries was never saved before v7.
+        val legacy = mutableMapOf<String, ArrayDeque<Long>>()
+        val baseline = original.mapIndexed { i, item ->
+            if (item.occurrence != null) item else {
+                val id = -1L - i
+                legacy.getOrPut(item.key) { ArrayDeque() }.addLast(id)
+                item.copy(occurrence = id)
+            }
+        }
         return QueueSnapshot(
-            items = restored,
+            items = restored.mapIndexed { i, item ->
+                if (item.occurrence != null) item
+                else item.copy(occurrence = legacy[item.key]?.removeFirstOrNull() ?: (-1L - original.size - i))
+            },
             currentIndex = header.currentIndex.coerceIn(0, restored.lastIndex),
             positionMs = header.positionMs.coerceAtLeast(0L),
             yandexOwner = header.yandexOwner?.takeIf { it.isNotBlank() },
@@ -303,7 +318,7 @@ internal abstract class QueueDao : QueueStore {
             updatedAtMs = header.updatedAtMs,
             repeatMode = header.repeatMode,
             shuffleEnabled = header.shuffleEnabled && original.isNotEmpty(),
-            originalItems = original
+            originalItems = baseline
         )
     }
 
@@ -318,7 +333,8 @@ internal abstract class QueueDao : QueueStore {
                 title = item.title,
                 artist = item.artist,
                 durationMs = item.durationMs.coerceAtLeast(0L),
-                coverUrl = item.coverUrl
+                coverUrl = item.coverUrl,
+                occurrence = item.occurrence
             )
         }
         val origRows = if (snapshot.shuffleEnabled) {
@@ -330,7 +346,8 @@ internal abstract class QueueDao : QueueStore {
                     title = item.title,
                     artist = item.artist,
                     durationMs = item.durationMs.coerceAtLeast(0L),
-                    coverUrl = item.coverUrl
+                    coverUrl = item.coverUrl,
+                    occurrence = item.occurrence
                 )
             }
         } else emptyList()
@@ -434,7 +451,7 @@ internal abstract class DownloadDao {
     @Query("UPDATE downloaded_tracks SET lyricsPath = :lyricsPath WHERE trackKey = :trackKey")
     abstract fun updateLyricsPath(trackKey: String, lyricsPath: String?)
 
-    @Query("UPDATE downloaded_tracks SET status = 'FAILED', error = 'Прервано при закрытии' WHERE status = 'DOWNLOADING'")
+    @Query("UPDATE downloaded_tracks SET status = 'FAILED', error = 'CLOSED' WHERE status = 'DOWNLOADING'")
     abstract fun markInterruptedAsFailed()
 
     @Query("DELETE FROM downloaded_tracks WHERE trackKey = :trackKey")
@@ -449,7 +466,7 @@ internal abstract class DownloadDao {
     @Query("UPDATE downloaded_tracks SET status = 'QUEUED', error = NULL, fileUri = '' WHERE trackKey = :key AND status = 'FAILED'")
     abstract fun retryMissing(key: String)
 
-    @Query("UPDATE downloaded_tracks SET status = 'FAILED', error = 'Файл удалён с устройства' " +
+    @Query("UPDATE downloaded_tracks SET status = 'FAILED', error = 'MISSING' " +
         "WHERE trackKey = :key AND fileUri = :uri AND status = 'DONE'")
     abstract fun markMissing(key: String, uri: String)
 
@@ -479,7 +496,7 @@ internal abstract class LocalAudioDao {
     abstract fun updateFolderScanStats(treeUri: String, lastScannedMs: Long, trackCount: Int)
 
     @Query("DELETE FROM local_folders WHERE treeUri = :treeUri")
-    abstract fun deleteFolder(treeUri: String)
+    abstract fun deleteFolder(treeUri: String): Int
 
     @Query("SELECT * FROM local_tracks ORDER BY artist COLLATE NOCASE ASC, title COLLATE NOCASE ASC")
     abstract fun observeTracks(): Flow<List<LocalTrackRow>>
@@ -540,7 +557,7 @@ internal abstract class DuetPlaylistDao {
     protected abstract fun insertTrackIgnore(row: DuetPlaylistTrackRow): Long
 
     @Query("DELETE FROM duet_playlist_tracks WHERE playlistId = :playlistId AND trackKey = :trackKey")
-    protected abstract fun removeTrackRaw(playlistId: String, trackKey: String)
+    protected abstract fun removeTrackRaw(playlistId: String, trackKey: String): Int
 
     @Query("DELETE FROM duet_playlist_tracks WHERE playlistId = :playlistId")
     protected abstract fun clearTracksRaw(playlistId: String)
@@ -573,7 +590,7 @@ internal abstract class DuetPlaylistDao {
 
     @Transaction
     open fun removeTrackAndReindex(playlistId: String, trackKey: String, nowMs: Long) {
-        removeTrackRaw(playlistId, trackKey)
+        check(removeTrackRaw(playlistId, trackKey) == 1)
         val remaining = getTracks(playlistId).mapIndexed { idx, r -> r.copy(position = idx) }
         clearTracksRaw(playlistId)
         if (remaining.isNotEmpty()) insertTracksReplace(remaining)
@@ -581,9 +598,11 @@ internal abstract class DuetPlaylistDao {
     }
 
     @Transaction
-    open fun moveTrack(playlistId: String, fromIndex: Int, toIndex: Int, nowMs: Long) {
+    open fun moveTrack(playlistId: String, trackKey: String, delta: Int, nowMs: Long) {
         val list = getTracks(playlistId).toMutableList()
-        if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
+        val fromIndex = list.indexOfFirst { it.trackKey == trackKey }
+        val toIndex = fromIndex + delta
+        require((delta == -1 || delta == 1) && fromIndex >= 0 && toIndex in list.indices)
         val moved = list.removeAt(fromIndex)
         list.add(toIndex, moved)
         val reindexed = list.mapIndexed { idx, r -> r.copy(position = idx) }
@@ -737,6 +756,13 @@ internal val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+internal val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE queue_items ADD COLUMN occurrence INTEGER")
+        db.execSQL("ALTER TABLE queue_original_items ADD COLUMN occurrence INTEGER")
+    }
+}
+
 @Database(
     entities = [
         LibraryRow::class,
@@ -751,7 +777,7 @@ internal val MIGRATION_5_6 = object : Migration(5, 6) {
         DuetPlaylistRow::class,
         DuetPlaylistTrackRow::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 internal abstract class LibraryDatabase : RoomDatabase() {
@@ -767,8 +793,11 @@ internal abstract class LibraryDatabase : RoomDatabase() {
 
         fun open(context: Context): LibraryDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, LibraryDatabase::class.java, "library.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build().also { instance = it }
         }
     }
 }
+
+// Clearing history must run after previously submitted playback events.
+internal val historyDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)

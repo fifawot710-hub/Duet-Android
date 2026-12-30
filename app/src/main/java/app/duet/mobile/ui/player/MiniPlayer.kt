@@ -1,5 +1,8 @@
 package app.duet.mobile.ui.player
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.settings.*
 import app.duet.mobile.ui.settings.Symbol
 import app.duet.mobile.ui.settings.sampleMarquee
@@ -100,7 +103,7 @@ internal fun MiniPlayer(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "Открыть плеер",
+                            onClickLabel = appText(R.string.msg_open_player),
                             onClick = onExpand
                         )
                         .padding(vertical = 2.dp, horizontal = 2.dp),
@@ -116,7 +119,7 @@ internal fun MiniPlayer(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = state.currentTitle.ifBlank { "Без названия" },
+                            text = state.currentTitle.ifBlank { appText(R.string.msg_untitled) },
                             color = ink,
                             style = design.sampleType(design[Param.TITLE],Param.TITLEFONT,true),
                             modifier = Modifier.sampleMarquee(design),
@@ -142,9 +145,9 @@ internal fun MiniPlayer(
                 screens[ControlSet.MINI].active.forEach { id ->
                     val enabled = id != 2 || state.canNext
                     val label = when(id) {
-                        0 -> "Предыдущий трек"
-                        1 -> if (state.playing) "Пауза" else "Играть"
-                        else -> "Следующий трек"
+                        0 -> appText(R.string.msg_previous_track)
+                        1 -> if (state.showPause) appText(R.string.msg_pause) else appText(R.string.msg_play_135)
+                        else -> appText(R.string.msg_next_track)
                     }
                     val style = screens[ScreenOpt.MINISTYLE]
                     PlayerButton(onClick = {
@@ -157,7 +160,7 @@ internal fun MiniPlayer(
                         .background(if (style == 0) Color.Transparent else LocalDuetColors.current.selected,
                             RoundedCornerShape(if (style == 1) 24.dp else design.radius(Param.BUTTON).dp))
                         .semantics { contentDescription = label }) {
-                        design.Symbol(when(id) { 0 -> 0xe045; 1 -> if (state.playing) 0xe034 else 0xe037; else -> 0xe044 },
+                        design.Symbol(when(id) { 0 -> 0xe045; 1 -> if (state.showPause) 0xe034 else 0xe037; else -> 0xe044 },
                             if (enabled) ink else sub.copy(alpha=.45f), id == 1)
                     }
                 }

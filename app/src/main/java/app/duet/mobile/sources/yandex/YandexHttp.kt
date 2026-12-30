@@ -1,5 +1,8 @@
 package app.duet.mobile.sources.yandex
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.BuildConfig
 import app.duet.mobile.security.storage
 import java.io.IOException
@@ -17,13 +20,13 @@ internal fun refusalHint(body: String): String {
     val message = error.optString("message", root.optString("error_description")).lowercase()
     val reason = "$name $message"
     return when {
-        "scope" in reason -> "права приложения"
-        "invalid_token" in reason || "expired_token" in reason -> "ключ входа отклонён"
-        "invalid_client" in reason || "unauthorized_client" in reason -> "клиент отклонён"
-        "subscription" in reason || "подписк" in reason -> "подписка"
-        "geo-block" in reason || "not available in your country" in reason -> "регион"
-        "captcha" in reason -> "проверка Яндекса"
-        "permission" in reason -> "нет разрешения"
+        "scope" in reason -> appText(R.string.msg_app_permissions)
+        "invalid_token" in reason || "expired_token" in reason -> appText(R.string.msg_sign_in_key_rejected)
+        "invalid_client" in reason || "unauthorized_client" in reason -> appText(R.string.msg_client_rejected)
+        "subscription" in reason || "подписк" in reason -> appText(R.string.msg_subscription)
+        "geo-block" in reason || "not available in your country" in reason -> appText(R.string.msg_region)
+        "captcha" in reason -> appText(R.string.msg_yandex_verification)
+        "permission" in reason -> appText(R.string.msg_permission_denied)
         name in setOf("forbidden","access-denied","access_denied","unauthorized","not-allowed",
             "not-found","invalid_grant","bad-request","not-authorized","access-control","unavailable") -> name
         else -> ""

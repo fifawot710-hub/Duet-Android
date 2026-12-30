@@ -1,5 +1,8 @@
 package app.duet.mobile.security
 
+import app.duet.mobile.appText
+import app.duet.mobile.R
+
 import app.duet.mobile.core.Source
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -14,7 +17,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** No service responses, paths, or exception messages in the UI or logs. */
-internal class StorageFailure : IOException("Не удалось проверить защищённое хранилище. Повторите попытку.")
+internal class StorageFailure : IOException(appText(R.string.msg_couldn_t_verify_secure_storage_try))
 
 internal inline fun <T> storage(block: () -> T): T = try {
     block()
@@ -29,6 +32,9 @@ internal interface SessionKey {
     fun delete()
 }
 
+/** Never let a stale standalone display hint decide which library belongs to this session. */
+internal class StoredSession(val values: List<String>, val owner: AccountHint?)
+
 /** One file and one Keystore alias per service. The caller runs disk work on IO. */
 internal class Secrets(
     private val directory: File,
@@ -40,15 +46,21 @@ internal class Secrets(
     private val context = "app.duet.mobile/session/v1/${service.name}".toByteArray()
     private val count = if (service == Source.YANDEX) 1 else 2
 
-    @Synchronized fun read(): List<String>? = storage {
+    fun read(): List<String>? = readSession()?.values
+
+    @Synchronized fun readSession(): StoredSession? = storage {
         Files.deleteIfExists(pending.toPath())
         if (Files.notExists(file.toPath())) null else decode(file)
     }
 
-    @Synchronized fun write(values: List<String>) = storage {
+    @Synchronized fun write(values: List<String>, owner: AccountHint? = null) = storage {
+        require(owner == null || (owner.accountId.isNotBlank() && owner.displayName.isNotBlank()))
         require(values.size == count && values.all { it.isNotBlank() })
         val plain = java.io.ByteArrayOutputStream().let { bytes ->
-            DataOutputStream(bytes).use { out -> values.forEach(out::writeUTF) }
+            DataOutputStream(bytes).use { out ->
+                values.forEach(out::writeUTF)
+                owner?.let { out.writeUTF(it.accountId); out.writeUTF(it.displayName) }
+            }
             bytes.toByteArray()
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -69,15 +81,15 @@ internal class Secrets(
                 out.fd.sync()
             }
             // Never replace a good session with an unreadable one.
-            check(decode(pending) == values)
+            check(decode(pending).let { it.values == values && it.owner == owner })
             Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-            check(decode(file) == values)
+            check(decode(file).let { it.values == values && it.owner == owner })
         } finally {
             Files.deleteIfExists(pending.toPath())
         }
     }
 
-    private fun decode(input: File): List<String> {
+    private fun decode(input: File): StoredSession {
         require(input.length() in (1L + IV_SIZE + 16)..MAX_BYTES)
         val record = input.readBytes()
         require(record.first().toInt() == VERSION)
@@ -89,8 +101,11 @@ internal class Secrets(
         return try {
             DataInputStream(plain.inputStream()).use { stream ->
                 val result = List(count) { stream.readUTF() }
+                // Pre-1.3 sessions have no authenticated identity. Verify once online before binding.
+                val owner = if (stream.available() == 0) null else AccountHint(stream.readUTF(), stream.readUTF())
+                require(owner == null || (owner.accountId.isNotBlank() && owner.displayName.isNotBlank()))
                 require(stream.read() == -1 && result.all { it.isNotBlank() })
-                result
+                StoredSession(result, owner)
             }
         } finally {
             plain.fill(0)
